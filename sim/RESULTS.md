@@ -848,3 +848,234 @@ noise as everything else here).
 - The orchestrator's ghost now has something real to check for boom
   releases, but the orchestrator itself still doesn't control
   anything — ghost mode only, per Jay's own addendum.
+
+# Fix-and-recover: backup battery switch (16 November 2026)
+
+Branch `sim-fix-and-recover`. Built against the backlog item filed two
+rounds ago (above): "the sim detects faults but never fixes anything —
+HOLD stays ~78% because the dying battery is a real, never-fixed
+fault." `dying_battery` (battery_voltage) is the one planted fault that
+never naturally recovers (it HOLDS its decayed value permanently), so
+it's the only one of the four that this round's fix list actually
+reaches — `stuck_sensor`/`noisy_sensor`/`bad_engine_burn` have no
+listed fix, unchanged.
+
+Same 50 seeds (201–250), same frozen rule book, as job9/the EDEN
+fault-clearing job, rescored with fix-and-recover wired in
+(`bg_jobs/queue/job_fix_and_recover_50seeds.py`, output
+`bg_jobs/queue/out/job_fix_and_recover_50seeds.json`, ~65.5 minutes,
+~79s/seed). Compared directly against
+`bg_jobs/queue/out/job_eden_fault_clearing_50seeds.json` (the prior
+round's own result file) — not re-derived, not assumed.
+
+## Every seed fixed it, none failed, exactly where it should
+
+Every one of the 50 seeds proposes the fix for `dying_battery`, both
+GRACIE and EDEN sign off, the switch is applied, and it works —
+**50/50, zero exceptions, zero fix failures**. The other three
+planted faults are correctly `refused_not_on_list` every time they
+latch (`stuck_sensor`: 50/50 seeds; `bad_engine_burn`: 44/50 — the
+other 6 never actually reach a FAULT-level latch on a non-boom channel
+this seed; `noisy_sensor`: 18/50) — nothing changes for any of them,
+no fix exists for them, same as before this round.
+
+48/50 seeds' re-check passes clean; the remaining 2 (`seed_208`,
+`seed_235`, both scenarios) show `recheck_refaulted` — the fixed
+channel, now running on ordinary bounded noise instead of a permanent
+decline, happens to cross its own level bound again within the first
+re-check window by chance. The flag goes straight back up when that
+happens (GRACIE's own ordinary re-latching, nothing new needed for
+that half) — the re-check mechanism doing exactly its stated job.
+A handful of other channels flag during a re-check window and get
+logged `possibly_caused_by_fix`, for review only, never acted on: 5
+entries without expected causes (`thrust` x2, `engine_bay_temp` x2,
+`fuel_flow` x1), 2 with (`fuel_flow` x1, `engine_bay_temp` x1) — a
+small, honest sample of exactly what the mechanism is for, not a sign
+that the fix itself caused them (each is an ordinary background false
+alarm on an unrelated channel that happened to land inside that
+window by chance).
+
+## HOLD time drops by roughly half, SAFE_MODE untouched
+
+Both scenarios, mean per seed:
+
+| | before (eden job) | after (fix-and-recover) | change |
+|---|---|---|---|
+| HOLD, without_expected_causes | 16744s | 8398s | −49.9% |
+| HOLD, with_expected_causes | 16849s | 8729s | −48.2% |
+| SAFE_MODE, without_expected_causes | 3462s | 3462s | 0.0% |
+| SAFE_MODE, with_expected_causes | 3214s | 3214s | 0.0% |
+
+SAFE_MODE (the boom path, untouched by this round) moves by exactly
+0.0s in every seed — not "close to zero," identical. The HOLD drop
+lands almost entirely in `MONITORING_NOMINAL` (+8341s/seed and
++8109s/seed respectively) — the craft actually gets to run normally
+again once the dying battery is switched out, instead of holding for
+the rest of the ~6-hour run on a fault nothing ever cleared.
+
+## Fault detection: combined result byte-identical in every seed; three seeds attribute dying_battery to a different sense under STRICT (grace=0) scoring
+
+Checked directly, every fault, every seed, both scenarios, both the
+lenient (grace) and STRICT (grace=0) scorer: the **combined**
+noticed/flagged delay for every one of the 4 planted faults is
+byte-identical before vs after, in all 50 seeds — this round changes
+*release*, not *detection*, and that's confirmed, not assumed.
+
+Grace=0 (STRICT) scoring alone shows 3 seeds (`201`, `207`, `209`,
+both scenarios) where a DIFFERENT individual sense gets credit for
+`dying_battery`, even though the combined result is unchanged down to
+the second:
+
+| seed | before | after |
+|---|---|---|
+| 201 | stillness never noticed | stillness noticed+flagged at +2578s |
+| 207 | leash noticed at +1813s (never flagged) | leash never noticed |
+| 209 | leash noticed at +2051s (never flagged) | leash never noticed |
+
+Explained, not hand-waved: `dying_battery`'s own ramp is a sustained,
+one-directional decline for as long as it keeps running — exactly what
+leash's slope check is built to notice, which is why it used to get
+partial credit (`noticed`, never `flagged`) in seeds 207/209 under the
+OLD code, where the decline just kept going, uninterrupted, for the
+whole scoring window. Once the fix cuts that decline short partway
+through the SAME window and substitutes ordinary bounded noise
+instead, there's no sustained direction left for leash to notice.
+Bounded noise has no such trend, but it does carry the same small,
+designed, nonzero chance every other healthy channel's own readings
+already carry of looking "too still" for one 120-second stretch by
+chance (`STILLNESS_PCT=5`) — exactly what happens once in seed 201.
+Not a detection regression: the fault is still first caught at exactly
+523/577/567 seconds in, unchanged, in all three seeds — only which
+*other* sense also happened to fire somewhere in the same long window
+changed, because the signal itself changed shape partway through it.
+
+## Standard release fixes battery_voltage — and reveals its own ordinary background noise, same masking shape as A76
+
+`battery_voltage`'s own background-false-alarm sample count (outside
+any fault/event window) drops by 94.6%, both scenarios:
+
+| | before | after |
+|---|---|---|
+| battery_voltage, total over 50 seeds | 880,427 | 47,173 |
+| battery_voltage, mean/seed | 17,609 | 943 |
+
+Every other channel's background-false-alarm count is **exactly**
+unchanged, both scenarios — `engine_bay_temp` 143,999/143,999 (without)
+and 102,023/102,023 (with), `attitude_rate` 40,917/40,917, `fuel_flow`
+71,174/71,174, and so on for every remaining channel. This round
+touches nothing else.
+
+The 94.6% drop isn't the channel getting quieter — it's the same A76
+masking shape this project keeps finding, just revealed instead of
+hidden this time: before the fix, `battery_voltage` was permanently
+latched FAULT for virtually the whole ~21,600s run, which counted as
+one enormous, continuous background-false-alarm stretch. After the
+fix, the channel actually runs live on ordinary noise for most of the
+run, and that ordinary noise has its own small, genuine chance of
+drifting past the level bound now and then — the SAME thing every
+other channel here already does (`fuel_flow`, `attitude_rate`, etc.),
+just never visible on this channel before because nothing ever
+released it. `standard_release` fires 125 times on `battery_voltage`
+across the 50 seeds, not 50 — it now joins the backlog's own "latch
+flapping" item (HANDOVER.md item 2): released, then occasionally
+re-latches on its own noise later in the same run, then released
+again, same cycling pattern `attitude_rate`/`fuel_flow` already showed
+in the EDEN round.
+
+## False alarms on normal events: the exact mechanism, confirmed by exactly which events flipped
+
+| | before | after | change |
+|---|---|---|---|
+| without_expected_causes | 645/1100 | 550/1100 | −95 (−14.7%) |
+| with_expected_causes | 120/1100 | 25/1100 | −95 (−79.2%) |
+
+The same 95 flips, in both scenarios, on exactly two event/channel
+pairs: `battery_switch_1`/`battery_voltage` (49 of 50 seeds) and
+`battery_switch_2`/`battery_voltage` (46 of 50 seeds) — no other
+event, no other channel, moves at all. Same masking mechanism as the
+background-false-alarm finding above, just scored against normal
+events instead of the open background: a battery-switch event that
+happens to fall anywhere in `battery_voltage`'s former "latched
+forever" stretch used to score as a false alarm on that event, purely
+because the channel was already stuck FAULT for an unrelated reason —
+not because the event itself did anything wrong. Once the channel is
+released well before either battery-switch event in most seeds, that
+coincidental scoring artifact mostly goes away.
+
+## Ghost mode: a real, already-known blind spot, newly visible — not a new defect in this round's own code
+
+`without_expected_causes`: 131 disagreements before, 131 after,
+**identical seed-by-seed, zero change anywhere**. `with_expected_causes`:
+131 → 190 (+59), concentrated in exactly 4 of 50 seeds (`207`: +12,
+`221`: +3, `241`: +39, `247`: +5).
+
+**Checked, not assumed, that none of this round's own new mechanism is
+responsible**: every one of the 100 real mutual-sign-off decisions in
+the batch (50 seeds × 2 scenarios) was independently recomputed against
+ground truth (did `ghost_check_fix`'s own ground-truth-liveness view
+match the real, value-based approval) — **zero disagreements**,
+exactly the "always agrees in this round's real run" limit already
+named in `sim/fix_and_recover.py`'s own module docstring and
+`ASSUMPTIONS.md` A86.
+
+Instrumented the largest case directly (`seed_241`, +39 over its own
+baseline of 14) rather than guess: the pre-existing 14
+`RELEASE_CHECK` disagreements (the boom-release ghost check, unchanged
+mechanism from the EDEN round) are untouched. The new 39 are a
+different, already-documented gap — `agents/ghost_mode.py`'s own
+module docstring, points 1–4: ghost mode only ever looks at GRACIE's
+*aggregate* `system_health`, never at a channel's own `excused` field,
+so it cannot tell a correctly-excused boom reading apart from a
+genuine one. Confirmed directly in this seed: at t=12200 (exactly
+`course_correction_2`'s own scheduled start), EDEN's real status
+correctly drops to MONITORING the instant the boom-excused reading is
+confirmed, while GRACIE's aggregate `health_state` still reads FAULT
+(some other channel is independently non-nominal at that moment) —
+ghost mode sees only the aggregate FAULT and says "should escalate,"
+disagreeing with EDEN's genuinely correct real behaviour. **Before this
+round's fix**, `battery_voltage`'s own permanent, unrelated HOLD kept
+EDEN's real status at HOLD through this exact same window too, which
+ACCIDENTALLY agreed with the ghost's "should escalate" view for the
+wrong reason — the same masking shape as everywhere else in this
+write-up, this time hiding a ghost-mode blind spot instead of a real
+fault, not a new defect this round's code introduced.
+
+## What got worse, honestly
+
+- 59 new ghost-mode disagreements in `with_expected_causes` (4/50
+  seeds) — real, but shown above to be a pre-existing, already-named
+  ghost-mode limitation (no per-channel excusal awareness) becoming
+  visible once it's no longer accidentally masked, not a defect in
+  this round's own new code (0/100 real sign-off decisions disagree
+  with their own ground-truth check).
+- `battery_voltage` joins the "latch flapping" channels (HANDOVER.md
+  backlog item 2) — 125 standard releases over 50 seeds, not 50,
+  because its own background noise now gets the same chance to
+  (rarely) cross bounds that every other live channel already has.
+- 3/50 seeds attribute `dying_battery` to a different individual sense
+  under STRICT (grace=0) scoring (leash vs. stillness) — the combined
+  result and the actual catch delay are byte-identical in all three;
+  explained above, not a detection regression.
+- `standard_release` fires 125 more times overall, entirely from the
+  two items above — expected, not a cost.
+
+No regression found in fault detection (byte-identical for all 4
+faults, every seed, both scorers) or in the headline
+false-alarms-on-normal-events score (both scenarios improve, explained
+above as the same masking lift, not noise).
+
+## What this adds to "what wasn't done"
+
+- HANDOVER.md backlog item 1 ("the sim detects faults but never fixes
+  anything") is now built — `sim/fix_and_recover.py`, this round.
+- The "fix fails" path (the backup is also bad) is proven only by unit
+  test (`sim/fix_and_recover_test.py`) — the real run's recovered
+  series is always healthy, so 0/50 seeds exercise it for real. See
+  `ASSUMPTIONS.md` A86.
+- Backlog item 2 ("latch flapping... tie to a deep health sweep") now
+  also names `battery_voltage`, not just `attitude_rate`/`fuel_flow`.
+- The ghost-mode gap this round surfaced (no per-channel excusal
+  awareness) is itself a new, named thing to fix before the
+  orchestrator gets any real authority — on top of the 131+59
+  disagreements already needing explaining (SPEC.md's own handover
+  criterion).
