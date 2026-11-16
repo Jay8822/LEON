@@ -280,6 +280,16 @@ See "Ship safe states" and "Sign-off rules" above for the taxonomy these mechani
 
 Agent latches its flag, reports to EDEN, EDEN acts and confirms, then the originating agent releases its own latch and logs. The latch is released by the agent that raised it, not by an external command or by EDEN reaching in.
 
+### Fix-and-recover (pre-approved fixes)
+
+Some faults have a pre-approved fix written into the blueprint/rule book ahead of time — for example, a dying battery's fix is to switch to the backup battery. Each fault lists its allowed fix, or none; a fault with no listed fix is never offered one.
+
+When a fault with a listed fix is flagged: the originating agent proposes that fix. BOTH the originating agent and EDEN must sign off before it's carried out — EDEN checks that the proposed fix is really the one listed for this exact fault, and that the current reading genuinely still matches the fault (not a stale flag left over from something else). Signed off — the fix is carried out and logged. Either check failing — the fix is refused, logged, and the fault stays held exactly as if no fix existed.
+
+Fix carried out, and it worked — the channel settles, and releases through the normal standard release above (settle time, EDEN checks, the agent releases, both sign). Fix carried out, but it didn't work (the backup is bad too, say) — the fault stays held, logged, and passed to a human; it is not retried.
+
+After release, a re-check time later (rule-book value, no default), the originating agent checks the fixed channel again. Fault's back — the flag goes straight back up, same as any other fault. Any OTHER channel's flag during that same re-check window is logged as possibly caused by the fix, for a person to review — it is not itself treated as the fix having failed.
+
 ### Four-way sign-off (human-interaction faults only)
 
 Release requires all four to confirm and log, in any order:
@@ -317,7 +327,7 @@ Once a human uses the override, the originating agent reruns its test, to check 
 
 EDEN's main log is the master index. Every entry traces back to its originating agent with a timestamp. Nothing is anonymous.
 
-Status: **built, not wired into agents**. The four-way sign-off retest ladder, "Hold course" state, and post-override rerun are implemented in `EscalationOrchestrator` (`start_signoff()`, `confirm()`, `use_override()`, `override_unused()`, `check_after_override()`, `light_flag_tick()` — `agents/escalation_orchestrator.py`), tested in `agents/escalation_orchestrator_test.py`. Also built, 9 November 2026 (fault-clearing job): the boom-fault exception above (no retest ladder, no give-up) — `_handle_signoff_gap()` previously had no boom-specific branch at all, found and fixed while wiring the sim's `HumanSignoff` to pass the real fault class instead of always `MAJOR`. **Standard release** is also now built, as a sim-only stand-in (`sim/standard_release.py`), exercised against the simulated craft, not yet wired into any real agent — see EDEN. "Traceability" above is still not part of this build.
+Status: **built, not wired into agents**. The four-way sign-off retest ladder, "Hold course" state, and post-override rerun are implemented in `EscalationOrchestrator` (`start_signoff()`, `confirm()`, `use_override()`, `override_unused()`, `check_after_override()`, `light_flag_tick()` — `agents/escalation_orchestrator.py`), tested in `agents/escalation_orchestrator_test.py`. Also built, 9 November 2026 (fault-clearing job): the boom-fault exception above (no retest ladder, no give-up) — `_handle_signoff_gap()` previously had no boom-specific branch at all, found and fixed while wiring the sim's `HumanSignoff` to pass the real fault class instead of always `MAJOR`. **Standard release** is also now built, as a sim-only stand-in (`sim/standard_release.py`), exercised against the simulated craft, not yet wired into any real agent — see EDEN. Also built, 16 November 2026 (fix-and-recover job, "BUILD THE BACKUP BATTERY SWITCH"): **Fix-and-recover** above, as a sim-only stand-in (`sim/fix_and_recover.py`, tested in `sim/fix_and_recover_test.py`), on branch `sim-fix-and-recover` — the mutual sign-off and the fix list are new; recovery itself reuses standard release unchanged. The "switch" is a stand-in too: no power agent exists in this codebase to carry one out for real, so the fixed channel's future readings are substituted from a known-healthy series instead, clearly labelled as a placeholder, not a claim that a real switch works this way. The orchestrator stays ghost-only here too (`GhostModeHarness.ghost_check_fix()`), logging its own independent view of the fix decision alongside the real one. "Traceability" above is still not part of this build.
 
 ---
 

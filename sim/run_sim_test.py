@@ -61,10 +61,11 @@ from agents.gracie import GracieAgent
 from agents.lunae import LunaeAgent
 from core.bus import EventBus
 
-from sim.blueprint import EVENT_OWNERS, FAULT_CLASSES, STILLNESS_WINDOW_SECONDS
+from sim.blueprint import EVENT_OWNERS, FAULT_CLASSES, FIX_LIST, STILLNESS_WINDOW_SECONDS
 from sim.craft import build_clean_timeline, TOTAL_SECONDS, SCENARIO_SEED, _kick_offset
 from sim.expected_cause_confirmation import ExpectedCauseConfirmation
 from sim.fault_injection import inject_faults
+from sim.fix_and_recover import FixAndRecover
 from sim.human_signoff import HumanSignoff
 from sim.rulebook import build_rule_book
 from sim.standard_release import StandardRelease
@@ -108,6 +109,17 @@ CONFIRM_WINDOW_SECONDS = CHESTER_REFRESH_PERIOD_SECONDS
 # "genuinely settled", not a number invented fresh (same reuse the sim
 # scorer's own grace constant already uses).
 SETTLE_TIME_SECONDS = STILLNESS_WINDOW_SECONDS
+
+# Fix-and-recover job (16 November 2026): how long after a fixed
+# channel is released before GRACIE checks it again. Reused from
+# HUMAN_RESPONSE_DELAY_SECONDS's own value (CHESTER_REFRESH_PERIOD_
+# SECONDS) -- same sim-only "how often someone actually checks in"
+# scale and reasoning, not a new invented number. A required
+# constructor parameter on FixAndRecover itself, no default -- same
+# "ChannelRule is shared by every caller, only this sim-only class
+# needs this value" reasoning as every other sim-only tracker's own
+# timing parameter.
+RECHECK_TIME_SECONDS = CHESTER_REFRESH_PERIOD_SECONDS
 
 # Queued item A (Ccode update.txt, 2026-11-06): score_faults() used to
 # credit a catch anywhere from a fault's start to the end of the whole
@@ -210,7 +222,7 @@ def active_expected_cause_owners(events, second_offset):
     return owners
 
 
-def build_craft(rule_book, events, faults):
+def build_craft(rule_book, events, faults, recovered_values):
     bus = EventBus()
     gracie = GracieAgent(bus, rule_book)
     # Item C: EDEN's own fault-class table is sim/blueprint.py's SAME
@@ -248,15 +260,29 @@ def build_craft(rule_book, events, faults):
     expected_cause_confirmation = ExpectedCauseConfirmation(
         gracie, eden, events, EVENT_OWNERS, CONFIRM_WINDOW_SECONDS,
     )
+    # Fix-and-recover job (16 November 2026): mutual sign-off on a
+    # pre-approved fix, the sim-stand-in "switch," and the post-release
+    # re-check -- see sim/fix_and_recover.py's own module docstring.
+    # Recovery itself is just `standard_release` above, reused unchanged.
+    fix_and_recover = FixAndRecover(
+        gracie, eden, faults, FIX_LIST, recovered_values, RECHECK_TIME_SECONDS,
+    )
     return {
         "bus": bus, "gracie": gracie, "eden": eden, "orchestrator": orchestrator,
         "chester": chester, "ghost": ghost, "ethan": ethan, "lunae": lunae, "human": human,
         "standard_release": standard_release, "expected_cause_confirmation": expected_cause_confirmation,
+        "fix_and_recover": fix_and_recover,
     }
 
 
-def run_scored(rule_book, timestamps, values, events, faults, use_expected_causes):
-    craft = build_craft(rule_book, events, faults)
+def run_scored(rule_book, timestamps, values, events, faults, use_expected_causes, clean_values=None):
+    """clean_values: the fault-free timeline for the SAME seed, used
+    only as fix-and-recover's "switch to the backup battery" stand-in
+    (sim/fix_and_recover.py's own module docstring) -- defaults to
+    `values` itself when omitted (run_commissioning_check's own call
+    has no faults at all, so there is nothing to ever switch, and
+    `values` already IS the clean series there)."""
+    craft = build_craft(rule_book, events, faults, clean_values if clean_values is not None else values)
     gracie = craft["gracie"]
     per_channel_log = {ch: [] for ch in rule_book}
     aggregate_log = []
@@ -264,7 +290,15 @@ def run_scored(rule_book, timestamps, values, events, faults, use_expected_cause
     baselines = event_baselines(events, values) if use_expected_causes else None
     for i, t in enumerate(timestamps):
         second_offset = (t - start).total_seconds()
-        readings = {ch: values[ch][i] for ch in rule_book}
+        # Fix-and-recover job: a channel on the backup reads from the
+        # recovered series instead of the (unmodified) faulted one --
+        # values[ch] itself is never mutated, so it stays correct for
+        # the SECOND run_scored() call this same faulted-values dict is
+        # reused for (without_expected_causes / with_expected_causes).
+        readings = {}
+        for ch in rule_book:
+            recovered = craft["fix_and_recover"].recovered_value(ch, i)
+            readings[ch] = recovered if recovered is not None else values[ch][i]
         expected = active_expected_causes(events, second_offset, rule_book, baselines) if use_expected_causes else None
         # Fault-clearing job: the owner lookup only matters alongside
         # expected_causes itself -- no cause active, no owner to echo.
@@ -276,6 +310,14 @@ def run_scored(rule_book, timestamps, values, events, faults, use_expected_cause
             craft["ghost"].ghost_check_release(channel, value, real_released=True)
         craft["standard_release"].tick(second_offset)  # fault-clearing job: MAJOR/NON_URGENT release
         craft["expected_cause_confirmation"].tick(second_offset)  # EDEN expected-boom-readings job
+        craft["fix_and_recover"].tick(second_offset)  # fix-and-recover job: propose/sign off/release/re-check
+        for channel, value in craft["fix_and_recover"].released_this_tick:
+            craft["ghost"].ghost_check_release(channel, value, real_released=True)
+        for check in craft["fix_and_recover"].fix_checks_this_tick:
+            craft["ghost"].ghost_check_fix(
+                check["channel"], check["value"],
+                fault_still_live=check["fault_still_live"], real_approved=check["real_approved"],
+            )
         for ch in rule_book:
             last = gracie._last_readings[ch]
             cs = gracie._states[ch]  # per-sense activity flags, for the Item 3b-ordered re-score below
@@ -507,7 +549,7 @@ def run_scenario(rule_book, blueprint, scenario_seed, timing_seed):
     for label, use_expected in (("without_expected_causes", False), ("with_expected_causes", True)):
         print(f"  --- {label} ---")
         per_channel_log, aggregate_log, craft = run_scored(
-            rule_book, timestamps, faulted_values, events, faults, use_expected
+            rule_book, timestamps, faulted_values, events, faults, use_expected, clean_values=clean_values
         )
         fault_scores = score_faults(per_channel_log, faults)
         fault_scores_grace_zero = score_faults(per_channel_log, faults, grace_seconds=0)
@@ -524,6 +566,7 @@ def run_scenario(rule_book, blueprint, scenario_seed, timing_seed):
         # before/after numbers.
         confirmation_log = craft["expected_cause_confirmation"].question_log()
         release_log = craft["standard_release"].question_log()
+        fix_and_recover_log = craft["fix_and_recover"].question_log()
 
         scenario_report["runs"][label] = {
             "fault_detection": fault_scores,
@@ -536,6 +579,7 @@ def run_scenario(rule_book, blueprint, scenario_seed, timing_seed):
             "ghost_mode_disagreements": len(ghost_disagreements),
             "expected_cause_confirmation_log": confirmation_log,
             "standard_release_log": release_log,
+            "fix_and_recover_log": fix_and_recover_log,
         }
         for fs in fault_scores:
             combined = fs["senses"]["combined"]
@@ -558,6 +602,11 @@ def run_scenario(rule_book, blueprint, scenario_seed, timing_seed):
               f"{len(confirmation_log)} log entries")
         n_released = sum(1 for e in release_log if e["outcome"] == "released")
         print(f"    standard release: {n_released} channels released, {len(release_log)} log entries")
+        n_fixed = sum(1 for e in fix_and_recover_log if e["outcome"] == "fix_applied")
+        n_fix_failed = sum(1 for e in fix_and_recover_log if e["outcome"] == "fix_failed_passed_to_human")
+        n_recheck_passed = sum(1 for e in fix_and_recover_log if e["outcome"] == "recheck_passed")
+        print(f"    fix-and-recover: {n_fixed} fixed, {n_fix_failed} fix failed, "
+              f"{n_recheck_passed} recheck passed, {len(fix_and_recover_log)} log entries")
     return scenario_report
 
 
