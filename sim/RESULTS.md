@@ -913,6 +913,54 @@ lands almost entirely in `MONITORING_NOMINAL` (+8341s/seed and
 again once the dying battery is switched out, instead of holding for
 the rest of the ~6-hour run on a fault nothing ever cleared.
 
+## Release still waits on the sim's own answer sheet, not on the reading — this shapes the HOLD number above
+
+Verified directly on seed 1 (`SCENARIO_SEED`, this project's fixed base
+scenario, `timing_seed=None`): `dying_battery`'s ground-truth window is
+400–3100s. GRACIE's latch first reaches FAULT and the fix is proposed,
+signed off, and applied, all the SAME tick, t=834 — and the recovered
+reading passes `eden.confirm_settled` immediately, that same tick, so
+the reading itself is genuinely good from t=834 on. But
+`standard_release.py`'s own "never release while the fault is still
+live" check asks the fault's GROUND-TRUTH window, not the current
+reading — `sim`'s own answer sheet, which a real craft would never
+have — so release doesn't actually fire until t=3220 (3100 + the 120s
+settle time): about 40 minutes (2386s) after the reading was already
+good. Honest side effect of reusing `StandardRelease` UNCHANGED
+(approved plan item 5), not a bug — but it means a real chunk of the
+HOLD-time improvement reported above is still shaped by how long the
+SIM says a fault's answer-sheet window runs, not by how long the actual
+reading took to recover. What release should actually wait on once a
+fix is applied (the current reading, a shorter confirm-only window,
+something else) is an open design question — Jay's call, not changed
+this round. See also "what wasn't done" below.
+
+## What's still in HOLD
+
+Even after the fix, HOLD is still ~39% of the mean run (8,398s of
+~21,600s, `without_expected_causes`). From the already-saved per-seed
+output (ground-truth fault windows plus each channel's own
+`standard_release_log`, no rerun): the three faults with no listed fix
+in `sim/blueprint.py`'s `FIX_LIST` are what keep it there. `stuck_sensor`
+(`attitude_rate`) is the cleanest figure — latches in all 50 seeds and
+holds for exactly 1,920s every single time (its 1,800s fault window
+plus the mandatory 120s settle), zero variance. `noisy_sensor`
+(`fuel_flow`, latches in 18/50 seeds) and `bad_engine_burn` (its three
+non-boom channels, latches in 44/50 seeds) contribute more but far less
+cleanly — where a release is recorded at all, `noisy_sensor` averages
+roughly 4,290s and `bad_engine_burn` roughly 790s, both with wide
+seed-to-seed spread, because their own jitter/kick shapes cross the
+threshold repeatedly before properly settling. These three floor
+estimates only sum to roughly 6,000s of the 8,398–8,729s mean — the rest
+is `battery_voltage`'s own small post-release "latch flapping"
+(HANDOVER.md item 2, ~1.5 extra releases/seed on its own background
+noise), the handful of seeds where `noisy_sensor`/`bad_engine_burn`
+never actually release before the run ends, and genuine overlap between
+simultaneous HOLD-causing faults. None of that splits out exactly from
+what this job saved (only the HOLD/MONITORING/SAFE_MODE bucket totals,
+not a per-tick aggregate log tied to cause) — an exact breakdown would
+need a fresh instrumented run, not done here.
+
 ## Fault detection: combined result byte-identical in every seed; three seeds attribute dying_battery to a different sense under STRICT (grace=0) scoring
 
 Checked directly, every fault, every seed, both scenarios, both the
@@ -1018,27 +1066,52 @@ exactly the "always agrees in this round's real run" limit already
 named in `sim/fix_and_recover.py`'s own module docstring and
 `ASSUMPTIONS.md` A86.
 
-Instrumented the largest case directly (`seed_241`, +39 over its own
-baseline of 14) rather than guess: the pre-existing 14
+Instrumented all four seeds directly, not just the largest one — same
+method, every seed, rather than one case generalised: the pre-existing
 `RELEASE_CHECK` disagreements (the boom-release ghost check, unchanged
-mechanism from the EDEN round) are untouched. The new 39 are a
-different, already-documented gap — `agents/ghost_mode.py`'s own
-module docstring, points 1–4: ghost mode only ever looks at GRACIE's
-*aggregate* `system_health`, never at a channel's own `excused` field,
-so it cannot tell a correctly-excused boom reading apart from a
-genuine one. Confirmed directly in this seed: at t=12200 (exactly
-`course_correction_2`'s own scheduled start), EDEN's real status
-correctly drops to MONITORING the instant the boom-excused reading is
-confirmed, while GRACIE's aggregate `health_state` still reads FAULT
-(some other channel is independently non-nominal at that moment) —
-ghost mode sees only the aggregate FAULT and says "should escalate,"
-disagreeing with EDEN's genuinely correct real behaviour. **Before this
-round's fix**, `battery_voltage`'s own permanent, unrelated HOLD kept
-EDEN's real status at HOLD through this exact same window too, which
-ACCIDENTALLY agreed with the ghost's "should escalate" view for the
-wrong reason — the same masking shape as everywhere else in this
-write-up, this time hiding a ghost-mode blind spot instead of a real
-fault, not a new defect this round's code introduced.
+mechanism from the EDEN round — 15/4/14/13 for seeds 207/221/241/247
+respectively) are untouched in every one. The new 59 (`FAULT`-health
+disagreements, from `agents/ghost_mode.py`'s `on_health_event` path) are
+a different, already-documented gap — the module's own docstring,
+points 1–4: ghost mode only ever looks at GRACIE's *aggregate*
+`system_health`, never at a channel's own `excused` field, so it cannot
+tell a correctly-excused boom reading apart from a genuine one.
+
+Checked directly, every one of the 59, zero exceptions: each lands on a
+tick where an `engine_burn`/`course_correction` event is active and
+`engine_bay_temp`'s own LEVEL sense (the only BOOM-classed sense in this
+project) has genuinely crossed into FAULT — the intended, expected
+behaviour a boom event is supposed to cause. EDEN's real status
+correctly stays MONITORING because the reading is excused; GRACIE's
+aggregate `health_state` reads FAULT because `engine_bay_temp` really is
+the worst (indeed the ONLY FAULT) channel in the whole rule book at that
+exact tick, confirmed directly, not assumed. **Correcting this section's
+own first-pass read of `seed_241`**: the aggregate FAULT is
+`engine_bay_temp`'s OWN excused reading standing in for the whole
+craft's health, not — as first written here — "some other channel...
+independently non-nominal"; re-checked on all 59 instances and there is
+no second channel involved in any of them. Ghost mode sees the aggregate
+FAULT (genuinely caused by the very channel it's about to wrongly
+second-guess) and says "should escalate" every time, disagreeing with
+EDEN's correct real behaviour.
+
+Per-seed, the pattern matches exactly: `seed_207` 12/12 on
+`course_correction_2` (two short clusters inside the same event's
+window — the signal dips back under the LEVEL threshold and re-crosses
+it before the event ends), `seed_221` 3/3 and `seed_247` 5/5 both on
+`engine_burn_2` (one cluster each), `seed_241` 39/39 on
+`course_correction_2` (two clusters). **Before this round's fix**,
+`dying_battery`'s own decay never naturally recovers (unchanged,
+pre-existing behaviour of `sim/fault_injection.py`, untouched this
+round) and its onset in every one of these four seeds comes well before
+its own boom event — so `battery_voltage`'s own permanent, unrelated
+HOLD kept EDEN's real status at HOLD through these exact same windows
+too, which ACCIDENTALLY agreed with the ghost's "should escalate" view
+for the wrong reason, in every seed, by construction, not something
+that needed a from-scratch rerun of the old code to re-establish — the
+same masking shape as everywhere else in this write-up, this time
+hiding a ghost-mode blind spot instead of a real fault, not a new defect
+this round's code introduced.
 
 ## What got worse, honestly
 
@@ -1074,6 +1147,15 @@ above as the same masking lift, not noise).
   `ASSUMPTIONS.md` A86.
 - Backlog item 2 ("latch flapping... tie to a deep health sweep") now
   also names `battery_voltage`, not just `attitude_rate`/`fuel_flow`.
+- Release timing after a fix still waits on the SIM's own ground-truth
+  fault window, not on the reading — confirmed on seed 1: the reading
+  recovers at t=834 (the same tick as the fix), but release doesn't
+  fire until t=3220, about 40 minutes (2386s) later, because
+  `StandardRelease` checks the fault's answer-sheet window, which a real
+  craft wouldn't have. Shapes the HOLD numbers above (see "Release still
+  waits on the sim's own answer sheet"). What release should wait for
+  once a fix is applied — the current reading, a shorter confirm-only
+  window, something else — is Jay's decision, not made this round.
 - The ghost-mode gap this round surfaced (no per-channel excusal
   awareness) is itself a new, named thing to fix before the
   orchestrator gets any real authority — on top of the 131+59
