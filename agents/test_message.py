@@ -14,7 +14,7 @@ from core.bus import EventBus
 
 def main():
     bus = EventBus()
-    coordinator = SystemCoordinator(bus)
+    coordinator = SystemCoordinator(bus, crossing_timeout_seconds=5.0)  # fixture value, not real hardware timing
     HaliaAgent(bus, coordinator)
     bus.subscribe("crew/response", lambda p: print(f"HALIA -> {p['to']}: {p['response']}"))
 

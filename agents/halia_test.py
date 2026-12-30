@@ -10,11 +10,23 @@ from core.bus import EventBus
 
 
 class DummyCoordinator:
+    """Stands in for SystemCoordinator's single-use bridge: a fresh,
+    never-reused code per request, same contract as the real
+    request_crossing()/send_command() pair."""
+
+    def __init__(self):
+        self._next_code = 0
+
     def get_status(self):
         return "All systems normal."
 
-    def send_command(self, system, command, params=None):
-        print(f"COMMAND: {system} - {command}")
+    def request_crossing(self, system, command, params=None):
+        self._next_code += 1
+        return f"dummy-code-{self._next_code}"
+
+    def send_command(self, code, system, command, params=None):
+        print(f"COMMAND: {system} - {command} (code={code})")
+        return True
 
 
 def main():

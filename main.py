@@ -32,6 +32,12 @@ GHOST_MODE_LIGHT_FLAG_CYCLE_MINUTES = 15.0
 CHESTER_REFRESH_PERIOD_SECONDS = 60.0
 CHESTER_MAX_LAYERS = 5
 
+# SystemCoordinator: placeholder setting, same "no real numbers yet"
+# convention. SPEC.md gives no number for how long a stuck crossing
+# over HALIA's single-use bridge is allowed to sit before it's forced
+# closed -- not claimed as real here either.
+SYSTEM_COORDINATOR_CROSSING_TIMEOUT_SECONDS = 5.0
+
 
 def _chester_nothing_is_irrelevant(entry):
     """Placeholder end-of-mission tidy filter: nothing is dropped from
@@ -75,7 +81,7 @@ def build_system():
     """Create the one bus every agent shares, and wire the agents to it."""
     bus = EventBus()
 
-    coordinator = SystemCoordinator(bus)
+    coordinator = SystemCoordinator(bus, SYSTEM_COORDINATOR_CROSSING_TIMEOUT_SECONDS)
     gracie = GracieAgent(bus, GRACIE_RULE_BOOK)
     ethan = EthanAgent(bus)
     lunae = LunaeAgent(bus)

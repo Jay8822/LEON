@@ -63,9 +63,9 @@ An assumption is something that must be true for the design to work, that the de
 
 ## SystemCoordinator
 - A46. It can tell a real request from a fake. Answer: both the crew's request and the rules must agree.
-- A47. Two simultaneous requests can't both get through. Open: build detail.
+- A47. Two simultaneous requests can't both get through. Partly answered: each request gets its own one-time code, and a spent code can never be reused, so one crossing can never ride on another's authorisation. Open: real concurrent dispatch is untested — this bus is single-threaded and synchronous, so two requests are never actually simultaneous here.
 - A48. The door always closes. Answer: stuck crossings are forced closed.
-- A49. Every crossing goes through every check. Open: build detail.
+- A49. Every crossing goes through every check. Partly answered: `send_command()` now validates the bridge is unlocked, the code is known, unspent, and matches the authorised system/command/parameters before it is let through — built and tested. Open: the checks are only this shape (code validity), not a rule-book-style content check on the request itself (A46).
 - A50. [key] It has no AI in it, and HALIA can't influence it. Design principle.
 - A51. [key] It fails shut. Answer: fail-shut rule.
 - A52. [key] The green chirp means everything really is fine. Answer: heartbeat.
