@@ -29,7 +29,7 @@ An assumption is something that must be true for the design to work, that the de
 - A18. It keeps up at peak load and nothing drops out unseen. Open.
 - A19. [key] A stream of small faults really is small faults. Answer: deep health sweep.
 - A20. Major faults are rare enough for priority to mean something. Open.
-- A21. Only genuine critical faults use the bypass, and the bypass note always arrives. Open.
+- A21. Only genuine critical faults use the bypass, and the bypass note always arrives. Partly answered: a fault-class gate now exists and is tested (`EscalationOrchestrator.bypass()`, build-queue Job 3, safety-case C6) — only MAJOR/BOOM may bypass, NON-URGENT is refused. Still assumes the caller's claimed fault class is itself correct (a different agent's job, not checked here), and the note's delivery depends on real-agent wiring that doesn't exist yet (no current agent produces a bypass). Open on both counts.
 - A22. The orchestrator is the only route to EDEN, apart from the official bypasses. Open.
 - A23. Only legitimate sources can instruct it. Answer: same rules for everybody.
 - A24. Its hardware gets stable power. Answer: always-on components get first claim on power.
