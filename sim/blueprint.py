@@ -195,6 +195,33 @@ EVENT_OWNERS = {
     "solar_occlusion": None,
 }
 
+# Fix-and-recover job (16 November 2026, Ccode update.txt "BUILD THE
+# BACKUP BATTERY SWITCH"): each planted FAULT's pre-approved fix, or
+# None -- "a pre-approved FIX LIST in the sim blueprint/rule book: each
+# fault lists its allowed fixes, or none." A required field, no
+# default, same discipline as EVENT_OWNERS above: every fault kind
+# sim/fault_injection.py can plant is listed here explicitly, even the
+# three with no fix yet, rather than left out and silently defaulted.
+# Keyed by fault KIND (sim/fault_injection.py's own fault dicts use
+# "kind" == "name" for all four of these), not by channel -- a fix
+# belongs to the fault, the same way an expected cause's owner belongs
+# to the event kind above, not to whichever channel happens to carry
+# it.
+#
+# Only dying_battery has one this round -- "switch to the backup
+# battery," Jay's own example, the only planted fault that never
+# naturally recovers on its own (see sim/fault_injection.py's module
+# docstring: a dying battery "HOLDS the low value permanently"). The
+# other three (stuck_sensor, noisy_sensor, bad_engine_burn) genuinely
+# have no pre-approved fix yet -- None is the honest, deliberate
+# answer, same pattern as EVENT_OWNERS' battery_switch/solar_occlusion.
+FIX_LIST = {
+    "dying_battery": "switch_to_backup_battery",
+    "stuck_sensor": None,
+    "noisy_sensor": None,
+    "bad_engine_burn": None,
+}
+
 
 def _build_derivation_series(sensor_name, rng):
     """DERIVATION_N_CHUNKS clean fragments, DERIVATION_CHUNK_SECONDS

@@ -238,6 +238,38 @@ def test_ghost_check_release_disagrees_when_value_is_still_out_of_bounds():
     print("  ok: ghost_check_release genuinely disagrees when the value itself isn't back in bounds")
 
 
+def test_ghost_check_fix_agrees_when_ground_truth_matches_the_real_approval():
+    """Fix-and-recover job addendum: the real mutual sign-off is
+    value-based (confirm_settled); the ghost's own independent view is
+    ground-truth-based (ground-truth fault liveness) -- when both
+    happen to say the same thing, as the real 50-seed run always does
+    (see sim/fix_and_recover.py's module docstring), they agree."""
+    bus = EventBus()
+    eden = EdenAgent(bus, level_bounds_table={"battery_voltage": (10.0, 50.0)})
+    harness = GhostModeHarness(bus, eden, make_orchestrator())
+
+    agree = harness.ghost_check_fix("battery_voltage", 2.0, fault_still_live=True, real_approved=True)
+    assert agree is True
+    log = harness.comparison_log()
+    assert log[-1]["health"] == "FIX_CHECK" and log[-1]["ghost_outcome"] == "APPROVE" and log[-1]["agree"] is True
+    print("  ok: ghost_check_fix agrees when ground truth matches the real approval")
+
+
+def test_ghost_check_fix_disagrees_when_ground_truth_and_the_real_approval_differ():
+    """The genuinely meaningful, fabricated case: ground truth says the
+    fault's own window has already closed, but the real sign-off
+    (value-based) still approved a fix -- or vice versa."""
+    bus = EventBus()
+    eden = EdenAgent(bus, level_bounds_table={"battery_voltage": (10.0, 50.0)})
+    harness = GhostModeHarness(bus, eden, make_orchestrator())
+
+    agree = harness.ghost_check_fix("battery_voltage", 2.0, fault_still_live=False, real_approved=True)
+    assert agree is False
+    log = harness.comparison_log()
+    assert log[-1]["ghost_outcome"] == "REFUSE" and log[-1]["old_wiring_status"] == "APPROVE" and log[-1]["agree"] is False
+    print("  ok: ghost_check_fix genuinely disagrees when ground truth and the real approval differ")
+
+
 def main():
     tests = [
         test_fault_report_reaches_orchestrator_and_agrees_with_eden,
@@ -248,6 +280,8 @@ def main():
         test_harness_failure_never_affects_eden_or_the_bus,
         test_ghost_check_release_agrees_when_value_is_genuinely_within_bounds,
         test_ghost_check_release_disagrees_when_value_is_still_out_of_bounds,
+        test_ghost_check_fix_agrees_when_ground_truth_matches_the_real_approval,
+        test_ghost_check_fix_disagrees_when_ground_truth_and_the_real_approval_differ,
     ]
     for test in tests:
         test()

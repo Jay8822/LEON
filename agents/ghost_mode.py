@@ -141,6 +141,50 @@ class GhostModeHarness:
             )
         return agree
 
+    def ghost_check_fix(self, channel, value, fault_still_live, real_approved):
+        """Fix-and-recover job addendum (Ccode update.txt, "BUILD THE
+        BACKUP BATTERY SWITCH": "Orchestrator: ghost only, logging its
+        would-be view of the fix and the release"). The REAL mutual
+        sign-off (sim/fix_and_recover.py) approves a fix on a VALUE-
+        based check -- `not eden.confirm_settled(channel, value)`, is
+        this reading genuinely still outside her own bounds. Checking
+        the ghost the SAME way would be tautological (same inputs, same
+        answer, every time) -- so, same "real and ghost check two
+        genuinely different things" split as ghost_check_release()
+        above, just the other way round: THAT method's real decision is
+        ground-truth-driven and its ghost check is value-based; THIS
+        one's real decision is value-based, so its ghost check is
+        ground-truth-driven instead -- `fault_still_live`, the SAME
+        kind of ground-truth liveness check sim/standard_release.py and
+        sim/human_signoff.py already use, supplied by the caller (this
+        harness has no faults list of its own to check against, same
+        "caller supplies it" boundary as everywhere else in this file).
+
+        HONEST CAVEAT, same as sim/expected_cause_confirmation.py's own
+        ghost-equivalent check: in this round's real run, the real
+        mutual sign-off only ever fires while the fault is still
+        genuinely live by both measures at once (a value-based fault
+        and a ground-truth-live one), so this always agrees in
+        practice. Genuine disagreement is proven by unit test instead,
+        on a fabricated case the real run doesn't produce."""
+        agree = fault_still_live == real_approved
+        self._comparison_log.append({
+            "timestamp": None,
+            "source": channel,
+            "health": "FIX_CHECK",
+            "ghost_outcome": "APPROVE" if fault_still_live else "REFUSE",
+            "ghost_reason": "fix_signoff_ghost_check",
+            "old_wiring_status": "APPROVE" if real_approved else "REFUSE",
+            "agree": agree,
+        })
+        if not agree:
+            self.logger.warning(
+                "GHOST FIX-SIGNOFF DISAGREEMENT "
+                f"channel={channel} value={value} fault_still_live={fault_still_live} "
+                f"real_approved={real_approved}"
+            )
+        return agree
+
     def on_health_event(self, payload):
         try:
             self._handle(payload)
