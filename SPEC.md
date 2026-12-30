@@ -347,6 +347,8 @@ A rule book can state a class per reportable condition, not just one class for t
 
 If the fault class is unknown, treat it as major.
 
+Status: built on both sides (30 December 2026). Python: `EdenAgent._classify`, `agents/eden.py`, tested in `agents/eden_test.py`. C++: `gracie_rulebook_resolve_fault_class`, `AI Stack C++ Test Build/src/gracie_rulebook.cpp`, tested in `AI Stack C++ Test Build/tests/test_gracie_rulebook.cpp` — same fallback rule, checked case-for-case against the Python side in both test files (see `test_cpp_python_fault_class_parity` / `test_resolve_fault_class_falls_back_to_major_when_unstated`). Not wired into `leon_sim`'s cyclic executive — no C++ EDEN yet consumes GRACIE's per-channel fault classes (see `gracie_rulebook.hpp`'s file header; the C++ EDEN that exists, `eden.cpp`, predates fault classes entirely and still only knows NOMINAL/WARNING/FAULT).
+
 ### Detecting EDEN's silence
 
 The orchestrator applies a timeout, starting the moment it sends to EDEN (the knock). One clock per fault — its length depends on fault class, with major faults using a shorter window than non-urgent faults. If EDEN has not answered within that window, EDEN is treated as unresponsive. Both window lengths are configurable parameters, to be set from hardware data. No default values.

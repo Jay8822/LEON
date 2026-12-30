@@ -272,6 +272,23 @@ Status gracie_rulebook_clear_fault(GracieRulebookState* state,
 Status gracie_rulebook_clear_fault_all(GracieRulebookState* state,
                                         bool reset_leash_timer);
 
+// Resolves the effective FaultClass for a reading that raised (or
+// would raise) latched_severity via `causing_sense`, looking up the
+// matching per-sense field on `rule` (kLevel -> level_fault_class,
+// kLeashSoft -> leash_soft_fault_class, and so on). Mirrors agents/
+// eden.py's _classify fallback exactly: SPEC.md's "if the fault class
+// is unknown, treat it as major" -- a field left at kNotStated (the
+// zero-value, C++'s equivalent of Python's None) resolves to kMajor,
+// same as kNone (no causing sense to look up at all, e.g. a channel
+// back at NOMINAL). Does not read or write any ChannelState -- this is
+// a pure lookup against the rule the caller already holds, the same
+// boundary as the rest of this struct's fault-class fields (see their
+// comment above: carried for EDEN's benefit, never read by GRACIE
+// herself).
+Status gracie_rulebook_resolve_fault_class(const ChannelRule* rule,
+                                            CausingSense causing_sense,
+                                            FaultClass* out_fault_class);
+
 }  // namespace leon
 
 #endif  // LEON_GRACIE_RULEBOOK_HPP
