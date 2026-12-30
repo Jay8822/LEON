@@ -40,7 +40,34 @@ all four agree, and clear_fault(channel) actually fires.
 
 Jay's NOTE for a later round, not built here: a variant where the
 simulated human sometimes answers wrong, to test whether the four-way
-sign-off itself catches human error ("humans can miss things")."""
+sign-off itself catches human error ("humans can miss things").
+
+Added 2026-12-30 (BUILD QUEUE FROM THE SAFETY CASE, Job 1 -- C8):
+SPEC.md's Sign-off rules, last row -- "any party needed for a
+sign-off is unavailable -> safe mode." HUMAN is the only party this
+tracker genuinely waits on (ORCHESTRATOR/ORIGINATING_AGENT/EDEN
+confirm immediately above, same documented gap as the rest of this
+file), so it's the only one checked here: each tick, before (and
+regardless of) the response-delay gate below, `elapsed` since the
+latch and whether a real answer has actually been produced yet
+(`elapsed >= response_delay_seconds` -- the ground-truth check right
+below always answers the SAME tick it's finally asked, so "has
+answered" and "has passed response_delay_seconds" are the same fact
+here) go to EscalationOrchestrator.check_signoff_availability(). With
+a sane heartbeat window (longer than response_delay_seconds, as
+run_sim_test.py's SIGNOFF_HEARTBEAT_WINDOW_SECONDS sets it), this
+never fires -- the human always eventually answers in this sim, by
+construction, same honest "built but not reached by current
+scenarios" caveat as OVERRIDE_AVAILABLE/HOLD_COURSE already carry.
+Directly exercised instead by sim/human_signoff_test.py, including a
+deliberately-too-short window to prove the link is real, not just
+theoretical.
+
+On SAFE_MODE: calls eden.react_to_fault_class(FaultClass.BOOM, ...) --
+the SAME public method sim/expected_cause_confirmation.py already
+uses to force a BOOM reaction -- rather than writing eden.status
+directly, same "call what's already exposed" discipline as everywhere
+else in this file."""
 
 from agents.escalation_orchestrator import AgentReport, EscalationOrchestrator, FaultClass, SignOffParty
 
@@ -55,6 +82,7 @@ class HumanSignoff:
         self._fault_since = {}       # channel -> second_offset the latch started
         self._signoff_states = {}    # channel -> SignOffState, once sign-off has begun
         self.released_this_tick = []  # (channel, value) pairs released by the most recent tick() call
+        self.safe_mode_triggered_this_tick = []  # (channel, value) pairs safe-moded by the most recent tick() call
 
     def _is_boom(self, channel):
         """Fault-clearing job (9 November 2026): narrowed to BOOM
@@ -93,6 +121,7 @@ class HumanSignoff:
         to know which boom releases just happened, to independently
         re-check against."""
         self.released_this_tick = []
+        self.safe_mode_triggered_this_tick = []
         for channel, last in list(self.gracie._last_readings.items()):
             if not self._is_boom(channel):
                 self._fault_since.pop(channel, None)
@@ -106,11 +135,27 @@ class HumanSignoff:
                 report = AgentReport(agent="GRACIE", value={"channel": channel}, timestamp=second_offset)
                 self._signoff_states[channel] = self.orchestrator.start_signoff(report, FaultClass.BOOM)
 
+            state = self._signoff_states[channel]
             elapsed = second_offset - self._fault_since[channel]
-            if elapsed < self.response_delay_seconds:
+
+            # C8: has the human actually answered yet? The ground-truth
+            # check further down always answers the same tick it's
+            # finally asked, so "answered" and "past response_delay_
+            # seconds" are the same fact here.
+            unavailable = self.orchestrator.check_signoff_availability(
+                state, SignOffParty.HUMAN,
+                elapsed_since_ping_seconds=elapsed,
+                responded=elapsed >= self.response_delay_seconds,
+            )
+            if unavailable is not None:
+                self.eden.react_to_fault_class(FaultClass.BOOM, reason="SIGNOFF_PARTY_UNAVAILABLE")
+                self.safe_mode_triggered_this_tick.append((channel, last["value"]))
+                self._fault_since.pop(channel, None)
+                self._signoff_states.pop(channel, None)
                 continue
 
-            state = self._signoff_states[channel]
+            if elapsed < self.response_delay_seconds:
+                continue
             # Re-confirmed every tick past the delay, not just once --
             # a prior retest may have cleared these, and re-sending an
             # unchanged "True" is harmless either way (confirm() just

@@ -10,7 +10,7 @@ Run from the repo root:
     python -m agents.escalation_watch_test
 """
 
-from agents.escalation_orchestrator import EscalationOrchestrator
+from agents.escalation_orchestrator import EscalationOrchestrator, SignOffParty
 from agents.escalation_watch import EscalationWatch
 from agents.gracie import GracieAgent
 from agents.gracie_rulebook import ChannelRule
@@ -19,12 +19,18 @@ from core.bus import EventBus
 TEST_MAJOR_WINDOW_SECONDS = 5.0
 TEST_NON_URGENT_WINDOW_SECONDS = 30.0
 TEST_LIGHT_FLAG_CYCLE_MINUTES = 15.0
+# EscalationWatch only ever calls decide() -- never start_signoff() --
+# so this is unreachable here by construction (see escalation_
+# orchestrator.py's module docstring, C8 addition). Still a required
+# constructor argument, so a placeholder, clearly-labelled value.
+TEST_SIGNOFF_HEARTBEAT_WINDOW_SECONDS = {party: 10.0 for party in SignOffParty}
 
 
 def make_orchestrator(**kwargs):
     kwargs.setdefault("major_fault_window_seconds", TEST_MAJOR_WINDOW_SECONDS)
     kwargs.setdefault("non_urgent_fault_window_seconds", TEST_NON_URGENT_WINDOW_SECONDS)
     kwargs.setdefault("light_flag_cycle_minutes", TEST_LIGHT_FLAG_CYCLE_MINUTES)
+    kwargs.setdefault("signoff_heartbeat_window_seconds", TEST_SIGNOFF_HEARTBEAT_WINDOW_SECONDS)
     # triage() is skipped (see escalation_watch.py module docstring),
     # so these can stay empty, same convention as ghost_mode_test.py.
     return EscalationOrchestrator(eden_rules={}, own_rules={}, **kwargs)

@@ -100,6 +100,44 @@ ignores him; the orchestrator's job is just to log the ping attempt
 and its outcome -- it has no bus access to actually perform the ping
 itself, same as every other method here takes its inputs from the
 caller rather than reaching out on its own.
+
+Added 2026-12-30 (BUILD QUEUE FROM THE SAFETY CASE, Job 1 -- C8):
+SPEC.md's Sign-off rules, last row: "Any party needed for a sign-off
+is unavailable -> Safe mode." "Unavailable" is defined by the
+heartbeat (General principles): a party that doesn't answer pings
+within its OWN heartbeat window (check_signoff_availability()). This
+is deliberately a SEPARATE question from confirm()'s "did this party
+agree" -- SPEC.md is explicit that a party who answered but hasn't
+signed off yet is merely "not confirmed" (the existing retest ladder,
+_handle_signoff_gap()), never this rule. A party can answer "no" for
+any length of time without ever being "unavailable"; unavailability is
+about silence to a PING, not disagreement over the fault itself. Same
+"caller supplies it" boundary as ping_agent() and everything else
+here -- this orchestrator has no bus access, so `responded` and
+`elapsed_since_ping_seconds` come from whoever is actually doing the
+pinging (CHESTER for ping_agent(); sim/human_signoff.py for this).
+
+signoff_heartbeat_window_seconds is a required constructor parameter,
+Dict[SignOffParty, float], no default -- SPEC.md: "The heartbeat
+window is also a separate configurable parameter, no default," and
+"its own" (one per party) is taken literally: a human's realistic
+window (comms delay) has no reason to match EDEN's.
+
+check_signoff_availability() only ever operates on a SignOffState --
+one a caller already holds from start_signoff(). Ghost-mode harnesses
+(agents/ghost_mode.py, agents/escalation_watch.py) only ever call
+decide() on an orchestrator instance, never start_signoff(); they
+structurally cannot create or touch a SignOffState, so ghost-mode
+silence/disagreement can never be mistaken for a real sign-off party
+going unavailable, even when ghost mode and a real sign-off share the
+same orchestrator instance (as sim/run_sim_test.py's build_craft()
+does today). Proved by test (test_signoff_availability_ghost_mode_
+silence_never_counts), not just asserted here.
+
+Once a party is found unavailable, the result is terminal for that
+SignOffState (SignOffState.safe_mode) -- logged once, not re-logged on
+every subsequent call, same "don't flood the log with an unchanging
+fact" reasoning as everywhere else that already has a terminal state.
 """
 
 import time
@@ -173,7 +211,7 @@ class ChainResult:
     outcome: str  # "EDEN" | "RERUN_REQUESTED" | "HUMAN" | "CLEAR" |
                   # "HOLD" | "FLAGGED" | "CLEARED_NO_ACTION" |
                   # "RELEASE" | "RETEST_REQUESTED" | "OVERRIDE_AVAILABLE" |
-                  # "OVERRIDE_USED" | "HOLD_COURSE"
+                  # "OVERRIDE_USED" | "HOLD_COURSE" | "SAFE_MODE"
     reason: str
     report: AgentReport
 
@@ -201,6 +239,7 @@ class SignOffState:
     confirmations: Dict[SignOffParty, bool] = field(default_factory=dict)
     retest_count: int = 0
     override_used: bool = False
+    safe_mode: bool = False  # True once any party has been found unavailable
 
 
 class EscalationOrchestrator:
@@ -211,21 +250,23 @@ class EscalationOrchestrator:
         major_fault_window_seconds: float,
         non_urgent_fault_window_seconds: float,
         light_flag_cycle_minutes: float,
+        signoff_heartbeat_window_seconds: Dict[SignOffParty, float],
         max_reruns: int = 3,
         process_count_floor: int = 5,
         timeout_seconds: float = 60.0,
     ):
         # major_fault_window_seconds / non_urgent_fault_window_seconds /
-        # light_flag_cycle_minutes have no defaults on purpose -- SPEC.md
-        # marks each "to be set from hardware data. No default value[s]."
-        # Callers must supply real (or, for tests, clearly-labelled
-        # fixture) numbers.
+        # light_flag_cycle_minutes / signoff_heartbeat_window_seconds
+        # have no defaults on purpose -- SPEC.md marks each "to be set
+        # from hardware data. No default value[s]." Callers must supply
+        # real (or, for tests, clearly-labelled fixture) numbers.
         self.logger = setup_agent_logger("escalation_orchestrator")
         self.eden_rules = eden_rules
         self.own_rules = own_rules
         self.major_fault_window_seconds = major_fault_window_seconds
         self.non_urgent_fault_window_seconds = non_urgent_fault_window_seconds
         self.light_flag_cycle_minutes = light_flag_cycle_minutes
+        self.signoff_heartbeat_window_seconds = signoff_heartbeat_window_seconds
         self.max_reruns = max_reruns
         self.process_count_floor = process_count_floor
         self.timeout_seconds = timeout_seconds
@@ -487,6 +528,45 @@ class EscalationOrchestrator:
             "still not confirmed after double retest -> manual override available",
         )
         return ChainResult("OVERRIDE_AVAILABLE", "non_urgent_signoff_failed", state.report)
+
+    def check_signoff_availability(
+        self,
+        state: SignOffState,
+        party: SignOffParty,
+        elapsed_since_ping_seconds: float,
+        responded: bool,
+    ) -> Optional[ChainResult]:
+        """SPEC.md Sign-off rules, last row: "Any party needed for a
+        sign-off is unavailable -> Safe mode." A DIFFERENT question
+        from confirm()'s "did this party agree" -- a party that has
+        responded (even with a "no") is merely "not confirmed", the
+        normal retest ladder, never this rule (see module docstring).
+        Returns None while the party has either responded or is still
+        within its own configured window; a terminal SAFE_MODE
+        ChainResult the instant it goes unanswered past that window,
+        overriding whatever the retest ladder would otherwise say --
+        a missing party is a different, more serious situation than a
+        mere confirmation gap. Idempotent and logged only once: a
+        SignOffState already in safe_mode returns the same result
+        without logging again."""
+        if state.safe_mode:
+            return ChainResult(
+                "SAFE_MODE", f"signoff_party_unavailable_{party.value.lower()}", state.report
+            )
+        if responded:
+            return None
+        window = self.signoff_heartbeat_window_seconds[party]
+        if elapsed_since_ping_seconds < window:
+            return None
+        state.safe_mode = True
+        self._log(
+            "decision", state.report,
+            f"{party.value} unavailable -- no response within its own heartbeat "
+            f"window ({window}s) -> SAFE_MODE",
+        )
+        return ChainResult(
+            "SAFE_MODE", f"signoff_party_unavailable_{party.value.lower()}", state.report
+        )
 
     def use_override(self, state: SignOffState) -> ChainResult:
         """A human uses the non-urgent manual override."""

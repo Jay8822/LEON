@@ -6,7 +6,7 @@ import time
 
 from agents.chester import ChesterAgent
 from agents.eden import EdenAgent
-from agents.escalation_orchestrator import EscalationOrchestrator
+from agents.escalation_orchestrator import EscalationOrchestrator, SignOffParty
 from agents.ethan_ai import EthanAgent
 from agents.ghost_mode import GhostModeHarness
 from agents.gracie import GracieAgent
@@ -24,6 +24,12 @@ from core.schemas import TelemetryPacket
 GHOST_MODE_MAJOR_FAULT_WINDOW_SECONDS = 5.0
 GHOST_MODE_NON_URGENT_FAULT_WINDOW_SECONDS = 30.0
 GHOST_MODE_LIGHT_FLAG_CYCLE_MINUTES = 15.0
+# Ghost mode only ever calls decide() -- never start_signoff() -- so
+# this is unreachable here by construction (see escalation_
+# orchestrator.py's module docstring, C8 addition, 2026-12-30). Still
+# a required constructor argument, so a placeholder, clearly-labelled
+# value, same "no real numbers yet" convention as the three above.
+GHOST_MODE_SIGNOFF_HEARTBEAT_WINDOW_SECONDS = {party: 10.0 for party in SignOffParty}
 
 # CHESTER: placeholder settings, same "no real numbers yet" convention.
 # SPEC.md: "10 minutes is the intended starting value" for the ghost-
@@ -97,6 +103,7 @@ def build_system():
         major_fault_window_seconds=GHOST_MODE_MAJOR_FAULT_WINDOW_SECONDS,
         non_urgent_fault_window_seconds=GHOST_MODE_NON_URGENT_FAULT_WINDOW_SECONDS,
         light_flag_cycle_minutes=GHOST_MODE_LIGHT_FLAG_CYCLE_MINUTES,
+        signoff_heartbeat_window_seconds=GHOST_MODE_SIGNOFF_HEARTBEAT_WINDOW_SECONDS,
     )
     ghost_mode = GhostModeHarness(bus, eden, ghost_orchestrator)
 

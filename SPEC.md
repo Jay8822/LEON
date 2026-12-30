@@ -270,6 +270,8 @@ The human delay window (row 3) is a separate configurable parameter, no default 
 
 Not a clash: a non-urgent fault with EDEN silent is flagged while the craft keeps running. Nothing is being released, so no sign-off is needed and safe mode does not trigger.
 
+Status: **built, not wired into agents**, 30 December 2026 (BUILD QUEUE FROM THE SAFETY CASE, Job 1 — C8). The last row — `EscalationOrchestrator.check_signoff_availability()` (`agents/escalation_orchestrator.py`), tested in `agents/escalation_orchestrator_test.py`: a separate check from `confirm()`'s agree/disagree, so a party that answers (even "no") is correctly "not confirmed", never "unavailable". Each party's own heartbeat window is a required constructor setting, no default. Wired into the sim for HUMAN only — `sim/human_signoff.py`, tested in `sim/human_signoff_test.py` (new this round) — since ORCHESTRATOR/ORIGINATING_AGENT/EDEN have no delay model of their own anywhere in this sim, confirming immediately every tick, same known gap the rest of this file already names. No `fault_injection.py` scenario makes a real party genuinely non-responding, so the real 50-seed run never reaches this path either way — proven correct by direct test instead, with a deliberately-too-short heartbeat window, not by a rerun that shows it firing.
+
 ---
 
 ## Fault lifecycle and release
