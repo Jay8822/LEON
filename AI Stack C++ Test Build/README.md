@@ -12,13 +12,36 @@ available in the original environment; subsequently built and verified
 clean on three toolchains the same day — see "Status" below for the
 full record before trusting any of it.
 
-**LEGACY NOTE (2026-10-27):** `gracie.hpp`/`gracie.cpp` (single flat
-temp_c/radiation threshold check, below) is the **original scaffolding**
-from 2026-07-26 — it predates GRACIE's any-sensor, per-channel
-rule-book redesign in Python (`agents/gracie.py`, 2026-10-25) and does
-not reflect the current design. It's kept, untouched, purely so its
-existing test keeps passing. The current design's C++ core is
-`gracie_rulebook.hpp`/`gracie_rulebook.cpp` — see that section below.
+**LEGACY NOTE (2026-10-27, widened 2026-12-31):** `gracie.hpp`/
+`gracie.cpp` (single flat temp_c/radiation threshold check) is the
+**original scaffolding** from 2026-07-26 — it predates GRACIE's
+any-sensor, per-channel rule-book redesign in Python (`agents/gracie.py`,
+2026-10-25) and does not reflect the current design. `eden.hpp`/
+`eden.cpp` is the same vintage and the same situation: no `FaultClass`
+concept at all, so it sends the craft to `SAFE_MODE` on **any** fault —
+the exact blanket-stop behaviour Python's `agents/eden.py` replaced
+2026-10-28 (see that file's own docstring), which SPEC.md's fault-class
+rules say must never happen on a non-urgent fault alone. `src/main.cpp`
+(the `leon_sim` executable) is what actually runs this legacy pair,
+cycle by cycle, through `coordinator.hpp`/`coordinator.cpp`. The
+coordinator isn't itself a second "legacy" implementation — there's
+only one coordinator — but today it only speaks the legacy pair's
+vocabulary (`EdenStatus`), since nothing from the rulebook port feeds
+it yet; it will need revisiting whenever (if ever) the rulebook port is
+wired into `leon_sim`.
+
+All of `gracie.{hpp,cpp}`, `eden.{hpp,cpp}`, `coordinator.{hpp,cpp}`,
+and `main.cpp` are kept **unmodified**, purely so `test_gracie`'s
+existing test and the `leon_sim` demo keep building and passing — each
+file's own header comment now says so directly, not just this README,
+since an outside reviewer (this folder may be read by Lucas Cordeiro
+for ESBMC verification) could otherwise open `gracie.hpp` or `eden.hpp`
+first and reasonably mistake either for the current design. **The
+current design's C++ core is `gracie_rulebook.hpp`/
+`gracie_rulebook.cpp`** — see that section below. It is not yet wired
+into `leon_sim` (Roadmap item 6); until it is, `leon_sim`'s actual
+output reflects the legacy pair's behaviour, not GRACIE/EDEN's current
+Python design.
 
 ## What "Power of 10" is
 

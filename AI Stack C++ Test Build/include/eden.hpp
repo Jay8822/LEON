@@ -1,5 +1,12 @@
 // include/eden.hpp
 // AI Stack C++ Test Build — Jay Pratt + AI (Claude, Anthropic). Started 2026-07-26.
+//
+// LEGACY (marked 2026-12-31): no FaultClass concept -- sends the craft
+// to SAFE_MODE on ANY fault, the blanket-stop behaviour agents/eden.py
+// replaced 2026-10-28. Kept unmodified so test_gracie and leon_sim keep
+// building. There is no rulebook-side EDEN yet (nothing downstream
+// consumes gracie_rulebook's per-channel output). See README.md's
+// "LEGACY NOTE".
 #ifndef LEON_EDEN_HPP
 #define LEON_EDEN_HPP
 

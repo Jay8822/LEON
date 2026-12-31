@@ -1,5 +1,10 @@
 // src/gracie.cpp
 // AI Stack C++ Test Build — Jay Pratt + AI (Claude, Anthropic). Started 2026-07-26.
+//
+// LEGACY (marked 2026-12-31): original two-sensor scaffolding, not the
+// current design. Kept unmodified so test_gracie keeps passing. The
+// current GRACIE core is src/gracie_rulebook.cpp. See README.md's
+// "LEGACY NOTE" for the full picture, including eden.cpp/coordinator.cpp.
 #include "gracie.hpp"
 
 #include <cassert>
