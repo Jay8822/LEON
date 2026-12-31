@@ -358,11 +358,12 @@ def test_eden_silence_non_urgent_fault_never_holds_or_safe_modes():
     """Safety case C9, stated plainly: EDEN-silent non-urgent faults
     never on their own produce a HOLD or a SAFE_MODE, whatever the
     liveness answer. Swept here explicitly rather than left implicit in
-    the outcome-specific tests above. Caveat: SAFE_MODE isn't a
-    reachable outcome anywhere in this file on this branch at all --
-    that mechanism is JOB 1's (signoff-unavailable-safe-mode, not
-    merged here) -- so this only proves the HOLD half; see this job's
-    write-up for the rest."""
+    the outcome-specific tests above. On its own this only proves the
+    string "SAFE_MODE" never comes back from check_eden_silence() --
+    see test_eden_silence_non_urgent_fault_never_safe_modes_even_when_
+    real_safe_mode_is_live below for the version that exercises the
+    real mechanism (now merged from JOB 1 / signoff-unavailable-safe-
+    mode) rather than just its absence."""
     orch = make_orchestrator(AlwaysNominal(), AlwaysNominal())
     for still_live in (True, False, None):
         pending = orch.send_to_eden(report(), fault_class=FaultClass.NON_URGENT)
@@ -371,6 +372,40 @@ def test_eden_silence_non_urgent_fault_never_holds_or_safe_modes():
         )
         assert result.outcome not in ("HOLD", "SAFE_MODE"), (still_live, result)
     print("  ok: EDEN-silence — a non-urgent fault never HOLDs or SAFE_MODEs on its own, any liveness answer")
+
+
+def test_eden_silence_non_urgent_fault_never_safe_modes_even_when_real_safe_mode_is_live():
+    """Closes the gap left by JOB 5 (BUILD QUEUE FROM THE SAFETY CASE):
+    that job's sweep above could only prove the SAFE_MODE string never
+    came back from check_eden_silence(), because SAFE_MODE wasn't a
+    reachable outcome anywhere in this module yet -- JOB 1's mechanism
+    (missing sign-off -> SAFE_MODE, check_signoff_availability()) was
+    still on its own unmerged branch. Now that it's merged, re-check C9
+    against the REAL thing: for the very same fault, drive its
+    SignOffState into genuine, triggered safe_mode (a party missing its
+    own heartbeat window) first, THEN run check_eden_silence() across
+    every liveness answer. check_eden_silence() takes a PendingEdenKnock,
+    never a SignOffState, so it has no way to read state.safe_mode at
+    all -- this proves that structural separation holds in practice,
+    not just that the two methods happen not to share a variable name."""
+    orch = make_orchestrator(AlwaysNominal(), AlwaysNominal())
+    shared_report = report(fault_class=FaultClass.NON_URGENT)
+
+    state = orch.start_signoff(shared_report, FaultClass.NON_URGENT)
+    window = TEST_SIGNOFF_HEARTBEAT_WINDOW_SECONDS[SignOffParty.HUMAN]
+    availability = orch.check_signoff_availability(
+        state, SignOffParty.HUMAN, elapsed_since_ping_seconds=window + 1, responded=False
+    )
+    assert availability.outcome == "SAFE_MODE", availability
+    assert state.safe_mode is True, state  # the real mechanism, actually tripped
+
+    pending = orch.send_to_eden(shared_report, fault_class=FaultClass.NON_URGENT)
+    for still_live in (True, False, None):
+        result = orch.check_eden_silence(
+            pending, elapsed_seconds=TEST_NON_URGENT_WINDOW_SECONDS + 1, fault_still_live=still_live
+        )
+        assert result.outcome not in ("HOLD", "SAFE_MODE"), (still_live, result)
+    print("  ok: EDEN-silence — still never HOLDs or SAFE_MODEs, even with this exact fault's real SAFE_MODE already live")
 
 
 def test_eden_silence_major_and_non_urgent_windows_are_independent():
@@ -651,6 +686,7 @@ def main():
         test_eden_silence_non_urgent_resolved_on_own_is_still_logged,
         test_eden_silence_non_urgent_unknown_liveness_treated_as_still_live,
         test_eden_silence_non_urgent_fault_never_holds_or_safe_modes,
+        test_eden_silence_non_urgent_fault_never_safe_modes_even_when_real_safe_mode_is_live,
         test_eden_silence_unknown_fault_class_treated_as_major,
         test_eden_silence_major_and_non_urgent_windows_are_independent,
         test_signoff_all_four_confirm_in_any_order_releases,
