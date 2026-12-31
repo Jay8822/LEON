@@ -27,7 +27,7 @@ class TelemetryPacket:
 
 def main():
     bus = EventBus()
-    coordinator = SystemCoordinator(bus)
+    coordinator = SystemCoordinator(bus, crossing_timeout_seconds=5.0)  # fixture value, not real hardware timing
     halia = HaliaAgent(bus, coordinator)
     gracie = GracieAgent(bus)
     eden = EdenAgent(bus)

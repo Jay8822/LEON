@@ -135,7 +135,7 @@ Each agent is self-sufficient in its own domain and can act without permission. 
 - **LLM containment rule**: no LLM component may touch any other agent except via specifically instructed data, and that bridge is **single-use, one direction at a time**. Each crossing is an individually authorised one-shot channel. No standing connection.
 - LLM active on manned missions only. May be offered to ground control when a threshold number of agents are in use.
 - Anything shown on a screen comes directly from the agent, never from HALIA; HALIA only speaks the result. Her system is completely separate apart from the single bridge. She cannot read EDEN's logs even if asked, and keeps her own logs, time-synced with the others. Identity checks: video both ways, plus voice recognition, fingerprint, passcode and retina where available.
-- Status: **not built**. Current code relays crew commands and reports status only.
+- Status: **not built**, except: sending a command now crosses the single-use bridge below (one-time code from the coordinator, spent immediately) instead of calling `send_command()` directly. The LLM, identity checks, and the review-stub handling above are still not built.
 
 ---
 
@@ -145,7 +145,7 @@ Each agent is self-sufficient in its own domain and can act without permission. 
 - For every request it: checks the request is authorised, lets exactly one crossing through, then closes. This is what makes the single-use bridge actually single-use. It is a safety-critical component.
 - A crossing needs both the crew's request and the rules to agree; the crew's rules and HALIA's must match. If the coordinator fails, the door fails shut, and only a crew or ground control sign-off reopens it. A stuck crossing is forced closed when its time runs out, then flagged, logged and investigated.
 - Runs consistent diagnostics every few minutes. Surfaced to crew as a small green light flash and a soft chirp, quiet enough not to wake anyone. Runs in the background for ground control on unmanned missions.
-- Status: **not built**. Current code has an open `send_command()` with no authorisation check.
+- Status: **built, the one-time-code mechanism**. `send_command()` (`agents/system_coordinator.py`) now requires a code from `request_crossing()`; an unknown, already-spent, or mismatched code is refused; a crossing left unused past `crossing_timeout_seconds` (required setting, no default) is forced closed by `check_crossing_timeout()`, flagged over `halia/alert` and logged; an unexpected failure while checking or sending a crossing locks the whole bridge shut until `reopen_bridge()` is called with a named sign-off. Tested in `agents/system_coordinator_test.py`. Still not built: a real authorisation-rule check on the request's *content* (the "crew's rules and HALIA's must match" half — no rule-book data for this exists yet), the periodic every-few-minutes diagnostics tick that would call `check_crossing_timeout()` in practice (nothing currently calls it), and `reopen_bridge()`'s sign-off is just a named-caller stand-in — no real sign-off ledger exists yet (that's `EscalationOrchestrator`'s four-way sign-off, separate, unmerged work).
 
 ---
 

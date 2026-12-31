@@ -1,5 +1,7 @@
 # agents/halia.py
-# Updated 2026-07-28 — replaced "Commander Pratt" crew label with a neutral name/role, ahead of going public. Jay Pratt + AI (Claude, Anthropic).
+# Updated 2026-12-30 — send_system_command() now crosses SystemCoordinator's
+# single-use bridge (request_crossing() then spend the code with
+# send_command()) instead of calling send_command() directly. Jay Pratt + AI (Claude, Anthropic).
 
 import json
 import os
@@ -48,10 +50,22 @@ class HaliaAgent:
         return status
 
     def send_system_command(self, system_name, command, parameters=None):
+        """SPEC.md's single-use bridge: HALIA never reaches into an agent
+        directly. She asks the coordinator for a one-time crossing code
+        and spends it immediately -- she never holds a code for later or
+        reuses one. A refusal (bridge locked, crossing rejected) is
+        reported back honestly, not papered over as a sent command."""
         if self.coordinator is None:
             self.logger.warning(f"Cannot send '{command}' to {system_name}: no coordinator attached.")
             return f"Cannot reach {system_name}: no coordinator attached."
-        self.coordinator.send_command(system_name, command, parameters)
+        code = self.coordinator.request_crossing(system_name, command, parameters)
+        if code is None:
+            self.logger.error(f"Crossing refused for '{command}' to {system_name}: bridge would not authorise it.")
+            return f"Cannot reach {system_name}: crossing refused."
+        sent = self.coordinator.send_command(code, system_name, command, parameters)
+        if not sent:
+            self.logger.error(f"Crossing failed for '{command}' to {system_name}.")
+            return f"Cannot reach {system_name}: crossing failed."
         self.logger.info(f"Command '{command}' sent to {system_name} with params {parameters}")
         return f"Command '{command}' sent to {system_name}."
 

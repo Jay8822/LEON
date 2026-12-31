@@ -23,7 +23,7 @@ class TelemetryPacket:
 
 def main():
     bus = EventBus()
-    coordinator = SystemCoordinator(bus)
+    coordinator = SystemCoordinator(bus, crossing_timeout_seconds=5.0)  # fixture value, not real hardware timing
     lunae = LunaeAgent(bus)
 
     # Before the 2026-07-27 fix, process_telemetry() published to a topic
