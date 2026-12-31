@@ -37,6 +37,14 @@ GHOST_MODE_SIGNOFF_HEARTBEAT_WINDOW_SECONDS = {party: 10.0 for party in SignOffP
 # value so the demo can actually show a refresh happening.
 CHESTER_REFRESH_PERIOD_SECONDS = 60.0
 CHESTER_MAX_LAYERS = 5
+# Slow patterns (Job 6, 2026-12-31): placeholder demo settings, same
+# "no real numbers yet" convention -- a labelled sim/demo value, not a
+# real craft threshold (Jay's answer 3: that comes from real craft data
+# later). Small round numbers chosen only so the demo's own random
+# readings can plausibly show a pattern declare and later close.
+CHESTER_SLOW_PATTERN_WINDOW_LAYERS = 3
+CHESTER_SLOW_PATTERN_THRESHOLD = 3
+CHESTER_SLOW_PATTERN_CLOSE_QUIET_LAYERS = 2
 
 # SystemCoordinator: placeholder setting, same "no real numbers yet"
 # convention. SPEC.md gives no number for how long a stuck crossing
@@ -115,11 +123,17 @@ def build_system():
 
     # CHESTER: watches "chester/watch" (GRACIE already announces on it)
     # and the orchestrator's ignored-agent ping. No authority -- purely
-    # observing, same spirit as ghost mode above.
+    # observing, same spirit as ghost mode above. owning_agents is the
+    # generic agent-name -> agent lookup for the slow-pattern hand-back
+    # (Job 6, Jay's answer 6) -- only GRACIE is wired in, since she's
+    # the only agent that announces on "chester/watch" today.
     chester = ChesterAgent(
         bus, ghost_orchestrator,
         CHESTER_REFRESH_PERIOD_SECONDS, CHESTER_MAX_LAYERS,
         _chester_nothing_is_irrelevant,
+        CHESTER_SLOW_PATTERN_WINDOW_LAYERS, CHESTER_SLOW_PATTERN_THRESHOLD,
+        CHESTER_SLOW_PATTERN_CLOSE_QUIET_LAYERS,
+        owning_agents={"GRACIE": gracie},
     )
 
     bus.subscribe("cmd/propulsion", print_command)

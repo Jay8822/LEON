@@ -715,6 +715,45 @@ def test_clear_fault_resets_the_clock_fault_occurrence_count():
     print("  ok: clear_fault resets the clock-fault occurrence count, not just the latch")
 
 
+# --- consider_slow_pattern() -- CHESTER's slow-pattern hand-back (Job 6) ----
+
+def test_consider_slow_pattern_keeps_holding_when_nominal():
+    gracie, _, _ = make_gracie()
+    outcome = gracie.consider_slow_pattern("temp_c", "3 noticed events (fixture note)")
+    assert outcome == "KEEP_HOLDING"
+    print("  ok: consider_slow_pattern() says keep holding when the channel is NOMINAL by her own rule book")
+
+
+def test_consider_slow_pattern_is_dealing_with_it_when_warning():
+    gracie, _, _ = make_gracie()
+    # DRIFT_RULE: level bounds unreachable (see its own comment above),
+    # so this steady ramp only ever exercises leash -- same timing as
+    # test_leash_soft_then_hard_by_duration (soft at t=30).
+    for t in range(0, 31):
+        gracie.process_readings({"drift_channel": 2.0 * t}, timestamp=float(t))
+    assert gracie._states["drift_channel"].latched_severity == "WARNING"
+    outcome = gracie.consider_slow_pattern("drift_channel", "fixture note")
+    assert outcome == "DEALING_WITH_IT"
+    print("  ok: consider_slow_pattern() defers to her own WARNING verdict -- dealing with it already")
+
+
+def test_consider_slow_pattern_is_dealing_with_it_when_fault():
+    gracie, _, _ = make_gracie()
+    gracie.process_readings({"temp_c": 0}, timestamp=0)
+    gracie.process_readings({"temp_c": 1000}, timestamp=1)  # crosses level_high -> FAULT
+    assert gracie._states["temp_c"].latched_severity == "FAULT"
+    outcome = gracie.consider_slow_pattern("temp_c", "fixture note")
+    assert outcome == "DEALING_WITH_IT"
+    print("  ok: consider_slow_pattern() defers to her own FAULT verdict -- dealing with it already")
+
+
+def test_consider_slow_pattern_unrecognized_channel():
+    gracie, _, _ = make_gracie()
+    outcome = gracie.consider_slow_pattern("no_such_channel", "fixture note")
+    assert outcome == "UNKNOWN_CHANNEL"
+    print("  ok: consider_slow_pattern() on an unrecognized channel is ignored, not guessed at")
+
+
 def main():
     tests = [
         test_level_is_independent_per_channel,
@@ -746,6 +785,10 @@ def main():
         test_clock_fault_escalates_to_repeated_within_window,
         test_clock_fault_does_not_escalate_outside_the_window,
         test_clear_fault_resets_the_clock_fault_occurrence_count,
+        test_consider_slow_pattern_keeps_holding_when_nominal,
+        test_consider_slow_pattern_is_dealing_with_it_when_warning,
+        test_consider_slow_pattern_is_dealing_with_it_when_fault,
+        test_consider_slow_pattern_unrecognized_channel,
     ]
     for test in tests:
         test()

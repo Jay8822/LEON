@@ -59,6 +59,12 @@ MISSION_FILES = ["ESA-Mission1-v2-allchannels.json", "ESA-Mission2-v2-allchannel
 # channel schema as job2's MISSION_FILES above, new filenames so the
 # pre-clock-health files are never touched.
 CLOCKRULE_MISSION_FILES = ["ESA-Mission1-v2-allchannels-clockrule.json", "ESA-Mission2-v2-allchannels-clockrule.json"]
+# 2026-12-31 (Job 6, CHESTER slow patterns).
+SLOW_PATTERN_MISSION_FILES = ["ESA-Mission1-slow-pattern.json", "ESA-Mission2-slow-pattern.json"]
+DOWNLOAD_PROGRESS_FILES = [
+    os.path.join(REPO_ROOT, "real_data_tests", "esa_adb", "data", "ESA-Mission1.zip"),
+    os.path.join(REPO_ROOT, "real_data_tests", "esa_adb", "data", "ESA-Mission2.zip"),
+]
 
 STALE_SECONDS = 45 * 60
 SETTINGS_COUNT = 2   # STRICT/LOOSE
@@ -71,6 +77,8 @@ SHORT_NAME = {
     "job5_cpp_proof_bigger": "job5", "job6_per_event_catch_rate": "job6",
     "job7_esa_adb_all_channels_clockrule": "job7", "job8_per_event_catch_rate_clockrule": "job8",
     "job9_sim_50seeds_rescored": "job9",
+    # 2026-12-31 (Job 6):
+    "download_esa_adb": "esa_dl", "job10_chester_slow_pattern": "job10",
 }
 # Whichever job is RUNNING: its own progress file(s), used for the
 # stale check. job4 writes only once, at the very end (no per-step
@@ -86,6 +94,14 @@ JOB_PROGRESS_FILES = {
     "job7_esa_adb_all_channels_clockrule": [os.path.join(RESULTS_DIR, f) for f in CLOCKRULE_MISSION_FILES],
     "job8_per_event_catch_rate_clockrule": [os.path.join(QUEUE_OUT_DIR, "job8_per_event_catch_rate_clockrule.json")],
     "job9_sim_50seeds_rescored": [os.path.join(QUEUE_OUT_DIR, "job9_sim_50seeds_rescored.json")],
+    # 2026-12-31 (Job 6): the download writes straight to its own zip
+    # files (mtime updates continuously while a chunk streams, even
+    # across the hours this download takes), so the stale check still
+    # works without a per-unit tracker -- no JOB_UNIT_KIND entry below,
+    # same as job3/4/5 (no per-channel ping, just this stale/crash
+    # coverage, flagged plainly rather than silently added).
+    "download_esa_adb": DOWNLOAD_PROGRESS_FILES,
+    "job10_chester_slow_pattern": [os.path.join(RESULTS_DIR, f) for f in SLOW_PATTERN_MISSION_FILES],
 }
 # Which "unit" each job progresses by -- a channel (job2/6/7/8) or a
 # seed (job1/9) -- used to ping Jay's phone as each one finishes (Jay,
