@@ -588,6 +588,59 @@ void test_fault_class_fields_round_trip_through_the_rule_book() {
     std::printf("  ok: per-sense fault classes round-trip through the rule book, kNotStated by default\n");
 }
 
+// --- gracie_rulebook_resolve_fault_class: unknown means major (C1) -------
+//
+// Case table below mirrors agents/eden_test.py's
+// test_cpp_python_fault_class_parity (same sense names, same stated-
+// or-not values, same expected results) -- a change to one side's
+// fallback rule without the other should show up as a diff here, not
+// just a passing-in-isolation test on each side.
+
+void test_resolve_fault_class_falls_back_to_major_when_unstated() {
+    // Every rule starts zero-initialized -- every per-sense field is
+    // kNotStated, matching Python's None-by-default fault_class_table.
+    const ChannelRule rule{};
+    FaultClass resolved = FaultClass::kNotStated;
+
+    check(leon::gracie_rulebook_resolve_fault_class(&rule, CausingSense::kNone, &resolved) == Status::kOk,
+          "resolve kNone");
+    check(resolved == FaultClass::kMajor, "kNone (no causing sense) -> MAJOR");
+
+    const CausingSense senses[] = {CausingSense::kLevel,  CausingSense::kLeashSoft, CausingSense::kLeashHard,
+                                    CausingSense::kStillness, CausingSense::kClock, CausingSense::kClockRepeated};
+    for (const CausingSense sense : senses) {
+        check(leon::gracie_rulebook_resolve_fault_class(&rule, sense, &resolved) == Status::kOk,
+              "resolve unstated sense");
+        check(resolved == FaultClass::kMajor, "unstated per-sense field -> MAJOR");
+    }
+    std::printf("  ok: every sense with no stated class resolves to MAJOR (unknown means major)\n");
+}
+
+void test_resolve_fault_class_passes_through_a_stated_class() {
+    ChannelRule rule{};
+    rule.level_fault_class = FaultClass::kBoom;
+    rule.leash_soft_fault_class = FaultClass::kNonUrgent;
+    rule.leash_hard_fault_class = FaultClass::kMajor;
+    rule.stillness_fault_class = FaultClass::kBoom;
+    rule.clock_fault_class = FaultClass::kNonUrgent;
+    rule.clock_repeated_fault_class = FaultClass::kMajor;
+
+    FaultClass resolved = FaultClass::kNotStated;
+    check(leon::gracie_rulebook_resolve_fault_class(&rule, CausingSense::kLevel, &resolved) == Status::kOk
+              && resolved == FaultClass::kBoom, "level -> stated BOOM, not overridden");
+    check(leon::gracie_rulebook_resolve_fault_class(&rule, CausingSense::kLeashSoft, &resolved) == Status::kOk
+              && resolved == FaultClass::kNonUrgent, "leash_soft -> stated NON_URGENT");
+    check(leon::gracie_rulebook_resolve_fault_class(&rule, CausingSense::kLeashHard, &resolved) == Status::kOk
+              && resolved == FaultClass::kMajor, "leash_hard -> stated MAJOR");
+    check(leon::gracie_rulebook_resolve_fault_class(&rule, CausingSense::kStillness, &resolved) == Status::kOk
+              && resolved == FaultClass::kBoom, "stillness -> stated BOOM");
+    check(leon::gracie_rulebook_resolve_fault_class(&rule, CausingSense::kClock, &resolved) == Status::kOk
+              && resolved == FaultClass::kNonUrgent, "clock -> stated NON_URGENT");
+    check(leon::gracie_rulebook_resolve_fault_class(&rule, CausingSense::kClockRepeated, &resolved) == Status::kOk
+              && resolved == FaultClass::kMajor, "clock_repeated -> stated MAJOR");
+    std::printf("  ok: a stated class is passed through unchanged, never overridden to MAJOR\n");
+}
+
 }  // namespace
 
 int main() {
@@ -614,6 +667,8 @@ int main() {
     test_causing_sense_is_leash_soft_then_leash_hard();
     test_causing_sense_is_stillness();
     test_fault_class_fields_round_trip_through_the_rule_book();
+    test_resolve_fault_class_falls_back_to_major_when_unstated();
+    test_resolve_fault_class_passes_through_a_stated_class();
     std::printf("All GRACIE rule-book core checks passed.\n");
     return 0;
 }

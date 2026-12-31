@@ -295,6 +295,26 @@ Status process_stillness(ChannelState* cs, double timestamp, double value, bool*
     return Status::kOk;
 }
 
+// --- fault class: ported from agents/eden.py's _classify fallback --------
+
+// Field lookup only, no fallback yet -- kNone (no causing sense) has
+// no matching field, same as Python's `sense is not None else None`
+// check in _classify. Exhaustive switch over every CausingSense value
+// (same style as main.cpp's health_name), so no default label is
+// needed and -Wswitch still catches a future enumerator left out.
+FaultClass stated_fault_class(const ChannelRule& rule, CausingSense causing_sense) {
+    switch (causing_sense) {
+        case CausingSense::kNone:          return FaultClass::kNotStated;
+        case CausingSense::kLevel:         return rule.level_fault_class;
+        case CausingSense::kLeashSoft:     return rule.leash_soft_fault_class;
+        case CausingSense::kLeashHard:     return rule.leash_hard_fault_class;
+        case CausingSense::kStillness:     return rule.stillness_fault_class;
+        case CausingSense::kClock:         return rule.clock_fault_class;
+        case CausingSense::kClockRepeated: return rule.clock_repeated_fault_class;
+    }
+    return FaultClass::kNotStated;
+}
+
 }  // namespace
 
 Status gracie_rulebook_init(GracieRulebookState* state) {
@@ -450,6 +470,22 @@ Status gracie_rulebook_clear_fault_all(GracieRulebookState* state, bool reset_le
             return s;
         }
     }
+    return Status::kOk;
+}
+
+Status gracie_rulebook_resolve_fault_class(const ChannelRule* rule,
+                                            CausingSense causing_sense,
+                                            FaultClass* out_fault_class) {
+    assert(rule != nullptr);
+    assert(out_fault_class != nullptr);
+    if (rule == nullptr || out_fault_class == nullptr) {
+        return Status::kInvalidArgument;
+    }
+    const FaultClass stated = stated_fault_class(*rule, causing_sense);
+    // agents/eden.py's _classify: no stated class (kNotStated, the
+    // zero-value -- Python's None) means MAJOR, same SPEC.md rule
+    // GRACIE's own rule book follows elsewhere.
+    *out_fault_class = (stated == FaultClass::kNotStated) ? FaultClass::kMajor : stated;
     return Status::kOk;
 }
 

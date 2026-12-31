@@ -78,6 +78,44 @@ def test_unknown_channel_or_sense_falls_back_to_major():
     print("  ok: no table entry -- unknown means major, per SPEC.md, not SAFE_MODE")
 
 
+def test_cpp_python_fault_class_parity():
+    """C1 (30 December 2026): the C++ port (AI Stack C++ Test Build/
+    tests/test_gracie_rulebook.cpp,
+    test_resolve_fault_class_falls_back_to_major_when_unstated and
+    test_resolve_fault_class_passes_through_a_stated_class) checks the
+    exact same (causing_sense, stated-or-not) -> expected-class cases
+    as this test, against gracie_rulebook_resolve_fault_class() instead
+    of _classify(). Kept as one explicit table, not generated, so a
+    future edit to either side's fallback rule without the other shows
+    up as a diff here rather than two tests that each still pass in
+    isolation. causing_sense=None (no sense to look up at all) is
+    Python's equivalent of the C++ side's CausingSense::kNone."""
+    cases = [
+        # (causing_sense, stated_class_or_None, expected)
+        (None, None, FaultClass.MAJOR),
+        ("level", None, FaultClass.MAJOR),
+        ("level", FaultClass.BOOM, FaultClass.BOOM),
+        ("leash_soft", None, FaultClass.MAJOR),
+        ("leash_soft", FaultClass.NON_URGENT, FaultClass.NON_URGENT),
+        ("leash_hard", None, FaultClass.MAJOR),
+        ("leash_hard", FaultClass.MAJOR, FaultClass.MAJOR),
+        ("stillness", None, FaultClass.MAJOR),
+        ("stillness", FaultClass.BOOM, FaultClass.BOOM),
+        ("clock", None, FaultClass.MAJOR),
+        ("clock", FaultClass.NON_URGENT, FaultClass.NON_URGENT),
+        ("clock_repeated", None, FaultClass.MAJOR),
+        ("clock_repeated", FaultClass.MAJOR, FaultClass.MAJOR),
+    ]
+    for sense, stated, expected in cases:
+        table = {"chan": {sense: stated}} if stated is not None else {}
+        eden, commands = make_eden(table)
+        eden.on_health_event(health_payload("FAULT", {"chan": reading("FAULT", sense)}))
+        actual = FaultClass.BOOM if commands and commands[0]["command"] == "SAFE_MODE" else (
+            FaultClass.MAJOR if commands and commands[0]["command"] == "NAV_ADJUST" else FaultClass.NON_URGENT)
+        assert actual == expected, f"sense={sense} stated={stated}: expected {expected}, got {actual}"
+    print("  ok: C++/Python fault-class fallback table matches, case for case")
+
+
 def test_worst_class_wins_across_multiple_channels_in_one_report():
     table = {
         "fuel_flow": {"leash_soft": FaultClass.NON_URGENT},
@@ -180,6 +218,7 @@ def main():
         test_major_commands_hold_via_cmd_nav,
         test_boom_commands_safe_mode_via_cmd_propulsion,
         test_unknown_channel_or_sense_falls_back_to_major,
+        test_cpp_python_fault_class_parity,
         test_worst_class_wins_across_multiple_channels_in_one_report,
         test_excused_boom_channel_stays_quiet_until_forced,
         test_excused_boom_channel_does_not_mask_a_genuinely_major_other_channel,
