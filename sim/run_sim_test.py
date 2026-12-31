@@ -54,7 +54,7 @@ import os
 
 from agents.chester import ChesterAgent
 from agents.eden import EdenAgent
-from agents.escalation_orchestrator import EscalationOrchestrator
+from agents.escalation_orchestrator import EscalationOrchestrator, SignOffParty
 from agents.ethan_ai import EthanAgent
 from agents.ghost_mode import GhostModeHarness
 from agents.gracie import GracieAgent
@@ -84,6 +84,27 @@ CHESTER_MAX_LAYERS = 6
 # refresh period, not a new invented number -- a sim-only "how often
 # a human actually checks in" delay, not a real spacecraft parameter.
 HUMAN_RESPONSE_DELAY_SECONDS = CHESTER_REFRESH_PERIOD_SECONDS
+
+# C8 (BUILD QUEUE FROM THE SAFETY CASE, 2026-12-30): how long each
+# sign-off party may go unanswered before SPEC.md's "any party needed
+# for a sign-off is unavailable -> safe mode" rule fires (Sign-off
+# rules, last row). HUMAN is the only party sim/human_signoff.py
+# actually waits on (ORCHESTRATOR/ORIGINATING_AGENT/EDEN confirm
+# immediately, every tick -- no delay model of their own exists in
+# this sim at all, same known gap as the rest of this file), so
+# HUMAN's window is the only one that matters here; it must be
+# strictly longer than HUMAN_RESPONSE_DELAY_SECONDS or the simulated
+# human would always read as "unavailable" before HumanSignoff even
+# finishes asking. Twice the response delay gives one full extra
+# response cycle of margin -- reused at that scale, not an invented
+# number. The other three are unreachable by construction here, so
+# reused at the same scale too, for consistency only.
+SIGNOFF_HEARTBEAT_WINDOW_SECONDS = {
+    SignOffParty.HUMAN: HUMAN_RESPONSE_DELAY_SECONDS * 2,
+    SignOffParty.ORCHESTRATOR: HUMAN_RESPONSE_DELAY_SECONDS,
+    SignOffParty.ORIGINATING_AGENT: HUMAN_RESPONSE_DELAY_SECONDS,
+    SignOffParty.EDEN: HUMAN_RESPONSE_DELAY_SECONDS,
+}
 
 # EDEN expected-boom-readings / fault-clearing job (9 November 2026,
 # Ccode update.txt "JAY -- DESIGN DECIDED"). Neither is a ChannelRule
@@ -241,6 +262,7 @@ def build_craft(rule_book, events, faults, recovered_values):
         major_fault_window_seconds=MAJOR_FAULT_WINDOW_SECONDS,
         non_urgent_fault_window_seconds=NON_URGENT_FAULT_WINDOW_SECONDS,
         light_flag_cycle_minutes=LIGHT_FLAG_CYCLE_MINUTES,
+        signoff_heartbeat_window_seconds=SIGNOFF_HEARTBEAT_WINDOW_SECONDS,
     )
     chester = ChesterAgent(
         bus, orchestrator,

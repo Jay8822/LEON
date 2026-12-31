@@ -21,6 +21,11 @@ the "Four-way sign-off" retest ladder / "After a manual override"
 (start_signoff(), confirm(), use_override(), override_unused(),
 check_after_override(), light_flag_tick()), added the same day.
 
+Also covers SPEC.md's Sign-off rules, last row -- "any party needed
+for a sign-off is unavailable -> Safe mode" (check_signoff_
+availability()), added 2026-12-30 (BUILD QUEUE FROM THE SAFETY CASE,
+Job 1 -- C8).
+
 Run from the repo root:
 
     python -m agents.escalation_orchestrator_test
@@ -38,10 +43,19 @@ from agents.escalation_orchestrator import (
 
 # Placeholder window/cycle lengths for the tests below. These are
 # arbitrary test fixtures, not hardware-derived numbers -- SPEC.md marks
-# all three "to be set from hardware data. No default value[s]."
+# all of them "to be set from hardware data. No default value[s]."
 TEST_MAJOR_WINDOW_SECONDS = 5.0
 TEST_NON_URGENT_WINDOW_SECONDS = 30.0
 TEST_LIGHT_FLAG_CYCLE_MINUTES = 15.0
+# Deliberately different per party -- SPEC.md's "its own heartbeat
+# window" is taken literally; a single shared number would hide a bug
+# where one party's window leaked into another's check.
+TEST_SIGNOFF_HEARTBEAT_WINDOW_SECONDS = {
+    SignOffParty.HUMAN: 40.0,
+    SignOffParty.ORCHESTRATOR: 10.0,
+    SignOffParty.ORIGINATING_AGENT: 15.0,
+    SignOffParty.EDEN: 20.0,
+}
 
 
 class AlwaysViolated:
@@ -71,6 +85,7 @@ def make_orchestrator(agent_rule, own_rule, **kwargs):
     kwargs.setdefault("major_fault_window_seconds", TEST_MAJOR_WINDOW_SECONDS)
     kwargs.setdefault("non_urgent_fault_window_seconds", TEST_NON_URGENT_WINDOW_SECONDS)
     kwargs.setdefault("light_flag_cycle_minutes", TEST_LIGHT_FLAG_CYCLE_MINUTES)
+    kwargs.setdefault("signoff_heartbeat_window_seconds", TEST_SIGNOFF_HEARTBEAT_WINDOW_SECONDS)
     return EscalationOrchestrator(
         eden_rules={"GRACIE": agent_rule},
         own_rules={"GRACIE": own_rule},
@@ -403,6 +418,114 @@ def test_signoff_override_used_then_fault_persists_light_flags_repeat():
     print("  ok: sign-off — after override, fault persists -> flagged, then re-flagged every cycle")
 
 
+# --- sign-off party availability (C8: missing sign-off means safe mode) ----
+
+def test_signoff_availability_each_party_unavailable_triggers_safe_mode():
+    """Each of the four parties, checked in turn, in its OWN window --
+    not a single shared number (see TEST_SIGNOFF_HEARTBEAT_WINDOW_
+    SECONDS)."""
+    for missing_party in SignOffParty:
+        orch = make_orchestrator(AlwaysNominal(), AlwaysNominal())
+        state = orch.start_signoff(report(), FaultClass.NON_URGENT)
+        window = TEST_SIGNOFF_HEARTBEAT_WINDOW_SECONDS[missing_party]
+        result = orch.check_signoff_availability(
+            state, missing_party, elapsed_since_ping_seconds=window + 1, responded=False
+        )
+        assert result.outcome == "SAFE_MODE", (missing_party, result)
+        assert result.reason == f"signoff_party_unavailable_{missing_party.value.lower()}", result
+    print("  ok: sign-off availability — any one of the four parties missing its own heartbeat window -> SAFE_MODE")
+
+
+def test_signoff_availability_within_window_is_not_unavailable_yet():
+    orch = make_orchestrator(AlwaysNominal(), AlwaysNominal())
+    state = orch.start_signoff(report(), FaultClass.NON_URGENT)
+    window = TEST_SIGNOFF_HEARTBEAT_WINDOW_SECONDS[SignOffParty.HUMAN]
+    result = orch.check_signoff_availability(
+        state, SignOffParty.HUMAN, elapsed_since_ping_seconds=window - 1, responded=False
+    )
+    assert result is None, result
+    print("  ok: sign-off availability — still inside the party's own window is not yet unavailable")
+
+
+def test_signoff_availability_answered_but_not_signed_is_retest_ladder_not_safe_mode():
+    """SPEC.md: a party that answers but hasn't signed off is 'not
+    confirmed' -- the normal retest ladder, NOT the unavailable rule.
+    EDEN answers "no" here, well past what would be its own heartbeat
+    window -- irrelevant, because it answered."""
+    orch = make_orchestrator(AlwaysNominal(), AlwaysNominal())
+    state = orch.start_signoff(report(), FaultClass.MAJOR)
+    result = None
+    for party in SignOffParty:
+        confirmed = party != SignOffParty.EDEN  # EDEN answers "no", not silence
+        result = orch.confirm(state, party, confirmed)
+    assert result.outcome == "RETEST_REQUESTED" and result.reason == "signoff_gap", result
+
+    availability = orch.check_signoff_availability(
+        state, SignOffParty.EDEN,
+        elapsed_since_ping_seconds=TEST_SIGNOFF_HEARTBEAT_WINDOW_SECONDS[SignOffParty.EDEN] + 100,
+        responded=True,
+    )
+    assert availability is None, availability
+    assert state.safe_mode is False, state
+    print("  ok: sign-off availability — answered (even 'no') is 'not confirmed', not unavailable")
+
+
+def test_signoff_availability_ghost_mode_silence_never_counts():
+    """Ghost mode (agents/ghost_mode.py) and escalation_watch.py both
+    share this SAME orchestrator instance in the real sim (sim/
+    run_sim_test.py's build_craft()), but only ever call decide() --
+    never start_signoff(). Heavy ghost-mode-shaped traffic on this
+    orchestrator, including plenty that would read as "EDEN did
+    nothing"/disagreement, must never be mistaken for a real sign-off
+    party going unavailable, because it has no SignOffState to attach
+    to at all."""
+    orch = make_orchestrator(AlwaysNominal(), AlwaysNominal())
+    ghost_report = report(agent="GRACIE")
+    for _ in range(25):
+        orch.decide(ghost_report, Severity.VIOLATED)  # ghost mode's own call pattern
+
+    state = orch.start_signoff(report(agent="GRACIE"), FaultClass.BOOM)
+    result = orch.check_signoff_availability(
+        state, SignOffParty.ORCHESTRATOR, elapsed_since_ping_seconds=0.0, responded=True
+    )
+    assert result is None, result
+    assert state.safe_mode is False, state
+    print("  ok: sign-off availability — ghost-mode's own decide() traffic never counts toward a real party's availability")
+
+
+def test_signoff_heartbeat_window_has_no_default():
+    try:
+        EscalationOrchestrator(
+            eden_rules={}, own_rules={},
+            major_fault_window_seconds=TEST_MAJOR_WINDOW_SECONDS,
+            non_urgent_fault_window_seconds=TEST_NON_URGENT_WINDOW_SECONDS,
+            light_flag_cycle_minutes=TEST_LIGHT_FLAG_CYCLE_MINUTES,
+            # signoff_heartbeat_window_seconds intentionally omitted
+        )
+        assert False, "expected a TypeError -- signoff_heartbeat_window_seconds has no default"
+    except TypeError:
+        pass
+    print("  ok: signoff_heartbeat_window_seconds is a required setting, no default")
+
+
+def test_signoff_availability_is_terminal_once_triggered():
+    orch = make_orchestrator(AlwaysNominal(), AlwaysNominal())
+    state = orch.start_signoff(report(), FaultClass.NON_URGENT)
+    window = TEST_SIGNOFF_HEARTBEAT_WINDOW_SECONDS[SignOffParty.HUMAN]
+    first = orch.check_signoff_availability(
+        state, SignOffParty.HUMAN, elapsed_since_ping_seconds=window + 1, responded=False
+    )
+    assert first.outcome == "SAFE_MODE", first
+    assert state.safe_mode is True, state
+    second = orch.check_signoff_availability(
+        state, SignOffParty.HUMAN, elapsed_since_ping_seconds=window + 50, responded=False
+    )
+    assert second.outcome == "SAFE_MODE", second
+    logged = [e for e in orch.decision_log() if "unavailable" in e["detail"]]
+    assert len(logged) == 1, logged  # logged once, not re-logged every call
+    print("  ok: sign-off availability — SAFE_MODE is terminal, logged once, not re-logged on repeat calls")
+
+
 # --- ignored-agent check (CHESTER) ------------------------------------------
 
 def test_ping_agent_confirmed_active():
@@ -461,6 +584,12 @@ def main():
         test_signoff_override_unused_falls_to_hold_course,
         test_signoff_override_used_then_fault_gone_is_cleared,
         test_signoff_override_used_then_fault_persists_light_flags_repeat,
+        test_signoff_availability_each_party_unavailable_triggers_safe_mode,
+        test_signoff_availability_within_window_is_not_unavailable_yet,
+        test_signoff_availability_answered_but_not_signed_is_retest_ladder_not_safe_mode,
+        test_signoff_availability_ghost_mode_silence_never_counts,
+        test_signoff_heartbeat_window_has_no_default,
+        test_signoff_availability_is_terminal_once_triggered,
         test_ping_agent_confirmed_active,
         test_ping_agent_unresponsive,
         test_every_log_entry_has_timestamp_and_agent,

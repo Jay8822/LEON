@@ -11,13 +11,18 @@ Run from the repo root:
 """
 
 from agents.chester import ChesterAgent
-from agents.escalation_orchestrator import EscalationOrchestrator
+from agents.escalation_orchestrator import EscalationOrchestrator, SignOffParty
 from agents.gracie import GracieAgent
 from agents.gracie_rulebook import ChannelRule
 from core.bus import EventBus
 
 REFRESH_SECONDS = 10.0
 MAX_LAYERS = 3
+# CHESTER's own ping_agent() use is unrelated to sign-off-party
+# availability (see escalation_orchestrator.py's module docstring, C8
+# addition) -- unreachable here by construction. Still a required
+# constructor argument, so a placeholder, clearly-labelled value.
+SIGNOFF_HEARTBEAT_WINDOW_SECONDS = {party: 10.0 for party in SignOffParty}
 
 
 def never_irrelevant(entry):
@@ -34,6 +39,7 @@ def make_chester(is_irrelevant=never_irrelevant):
         eden_rules={}, own_rules={},
         major_fault_window_seconds=5.0, non_urgent_fault_window_seconds=30.0,
         light_flag_cycle_minutes=15.0,
+        signoff_heartbeat_window_seconds=SIGNOFF_HEARTBEAT_WINDOW_SECONDS,
     )
     chester = ChesterAgent(bus, orchestrator, REFRESH_SECONDS, MAX_LAYERS, is_irrelevant)
     return bus, chester, orchestrator
@@ -66,6 +72,7 @@ def test_real_gracie_announcements_are_watched():
         eden_rules={}, own_rules={},
         major_fault_window_seconds=5.0, non_urgent_fault_window_seconds=30.0,
         light_flag_cycle_minutes=15.0,
+        signoff_heartbeat_window_seconds=SIGNOFF_HEARTBEAT_WINDOW_SECONDS,
     )
     chester = ChesterAgent(bus, orchestrator, REFRESH_SECONDS, MAX_LAYERS, never_irrelevant)
     rule_book = {
