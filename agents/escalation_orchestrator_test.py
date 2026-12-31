@@ -341,6 +341,38 @@ def test_eden_silence_unknown_fault_class_treated_as_major():
     print("  ok: EDEN-silence — unknown fault class is treated as major, and that's logged")
 
 
+def test_eden_silence_non_urgent_unknown_liveness_treated_as_still_live():
+    """Module docstring's own documented cautious default: when the
+    caller doesn't know whether a non-urgent fault is still live
+    (fault_still_live left at its None default), it's treated as still
+    live -- same erring-toward-flagging pattern as the unknown-fault-
+    class rule. No test exercised this default before now."""
+    orch = make_orchestrator(AlwaysNominal(), AlwaysNominal())
+    pending = orch.send_to_eden(report(), fault_class=FaultClass.NON_URGENT)
+    result = orch.check_eden_silence(pending, elapsed_seconds=TEST_NON_URGENT_WINDOW_SECONDS + 1)
+    assert result.outcome == "FLAGGED" and result.reason == "non_urgent_unresponsive_flagged", result
+    print("  ok: EDEN-silence — non-urgent fault with unknown liveness is treated as still live -> FLAGGED")
+
+
+def test_eden_silence_non_urgent_fault_never_holds_or_safe_modes():
+    """Safety case C9, stated plainly: EDEN-silent non-urgent faults
+    never on their own produce a HOLD or a SAFE_MODE, whatever the
+    liveness answer. Swept here explicitly rather than left implicit in
+    the outcome-specific tests above. Caveat: SAFE_MODE isn't a
+    reachable outcome anywhere in this file on this branch at all --
+    that mechanism is JOB 1's (signoff-unavailable-safe-mode, not
+    merged here) -- so this only proves the HOLD half; see this job's
+    write-up for the rest."""
+    orch = make_orchestrator(AlwaysNominal(), AlwaysNominal())
+    for still_live in (True, False, None):
+        pending = orch.send_to_eden(report(), fault_class=FaultClass.NON_URGENT)
+        result = orch.check_eden_silence(
+            pending, elapsed_seconds=TEST_NON_URGENT_WINDOW_SECONDS + 1, fault_still_live=still_live
+        )
+        assert result.outcome not in ("HOLD", "SAFE_MODE"), (still_live, result)
+    print("  ok: EDEN-silence — a non-urgent fault never HOLDs or SAFE_MODEs on its own, any liveness answer")
+
+
 def test_eden_silence_major_and_non_urgent_windows_are_independent():
     orch = make_orchestrator(AlwaysNominal(), AlwaysNominal())
     assert TEST_MAJOR_WINDOW_SECONDS < TEST_NON_URGENT_WINDOW_SECONDS
@@ -617,6 +649,8 @@ def main():
         test_eden_silence_major_fault_holds_and_is_passed,
         test_eden_silence_non_urgent_fault_still_live_is_flagged,
         test_eden_silence_non_urgent_resolved_on_own_is_still_logged,
+        test_eden_silence_non_urgent_unknown_liveness_treated_as_still_live,
+        test_eden_silence_non_urgent_fault_never_holds_or_safe_modes,
         test_eden_silence_unknown_fault_class_treated_as_major,
         test_eden_silence_major_and_non_urgent_windows_are_independent,
         test_signoff_all_four_confirm_in_any_order_releases,

@@ -129,6 +129,50 @@ def test_boom_classed_channel_is_never_tracked_here():
     print("  ok: a boom-classed channel is never released by this mechanism")
 
 
+def test_c5_fault_ended_alone_without_settled_readings_withholds_release():
+    """Safety case C5: release needs BOTH halves. settle_time_seconds=0
+    removes the timing dimension so this isolates exactly one boolean --
+    the fault has ended (faults=[], the sim's own planted-fault answer
+    sheet says nothing is live here) but EDEN's own independent check
+    says the readings haven't actually settled (confirms=False)."""
+    gracie = FakeGracie()
+    eden = FakeEden({"fuel_flow": {"leash_hard": FaultClass.MAJOR}}, confirms=False)
+    tracker = StandardRelease(gracie, eden, faults=[], settle_time_seconds=0.0)
+
+    gracie._last_readings["fuel_flow"] = reading("FAULT", "leash_hard", value=5.0)
+    tracker.tick(0)
+    assert gracie.cleared == [], "fault ended alone, without settled readings, must not release"
+    print("  ok: C5 -- fault ended alone (readings not settled) withholds release")
+
+
+def test_c5_settled_readings_alone_without_fault_ended_withholds_release():
+    """The other half: EDEN's check would confirm settled (confirms=True,
+    the default), but the sim's own answer sheet says this fault is
+    still live right now -- must not release regardless."""
+    gracie = FakeGracie()
+    eden = FakeEden({"fuel_flow": {"leash_hard": FaultClass.MAJOR}})
+    faults = [{"channel": "fuel_flow", "start_s": 0, "end_s": 50}]
+    tracker = StandardRelease(gracie, eden, faults=faults, settle_time_seconds=0.0)
+
+    gracie._last_readings["fuel_flow"] = reading("FAULT", "leash_hard", value=5.0)
+    tracker.tick(0)
+    assert gracie.cleared == [], "readings settled alone, without the fault having ended, must not release"
+    print("  ok: C5 -- readings settled alone (fault still live) withholds release")
+
+
+def test_c5_fault_ended_and_readings_settled_together_releases():
+    """Both halves true -> release, on the very first tick once
+    settle_time_seconds is removed from the picture."""
+    gracie = FakeGracie()
+    eden = FakeEden({"fuel_flow": {"leash_hard": FaultClass.MAJOR}})
+    tracker = StandardRelease(gracie, eden, faults=[], settle_time_seconds=0.0)
+
+    gracie._last_readings["fuel_flow"] = reading("FAULT", "leash_hard", value=5.0)
+    tracker.tick(0)
+    assert gracie.cleared == ["fuel_flow"], gracie.cleared
+    print("  ok: C5 -- fault ended AND readings settled together releases")
+
+
 def test_nominal_channel_is_never_tracked():
     gracie, eden = FakeGracie(), FakeEden({})
     tracker = StandardRelease(gracie, eden, faults=[], settle_time_seconds=10.0)
@@ -146,6 +190,9 @@ def main():
         test_never_releases_while_the_fault_is_still_live,
         test_eden_not_confirming_withholds_release,
         test_going_live_again_resets_the_settle_clock,
+        test_c5_fault_ended_alone_without_settled_readings_withholds_release,
+        test_c5_settled_readings_alone_without_fault_ended_withholds_release,
+        test_c5_fault_ended_and_readings_settled_together_releases,
         test_boom_classed_channel_is_never_tracked_here,
         test_nominal_channel_is_never_tracked,
     ]
