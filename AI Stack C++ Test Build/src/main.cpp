@@ -1,6 +1,11 @@
 // src/main.cpp
 // AI Stack C++ Test Build — Jay Pratt + AI (Claude, Anthropic). Started 2026-07-26.
 //
+// NOTE (added 2026-12-31): this leon_sim executable runs the LEGACY
+// gracie.cpp/eden.cpp pair below, not gracie_rulebook.cpp -- its
+// output reflects that legacy, no-fault-class behaviour, not GRACIE/
+// EDEN's current Python design. See README.md's "LEGACY NOTE".
+//
 // This is a "cyclic executive": every cycle, each agent's handler is
 // called directly, in a fixed, compile-time-known order. There is no
 // event bus and no registration step. Power-of-10 Rule 9 ("no function

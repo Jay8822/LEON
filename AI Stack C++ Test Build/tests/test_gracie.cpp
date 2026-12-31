@@ -2,6 +2,10 @@
 // AI Stack C++ Test Build — Jay Pratt + AI (Claude, Anthropic). Started 2026-07-26.
 // Mirrors agents/gracie_test.py's cases exactly, so the two
 // implementations can be checked against each other by eye.
+//
+// NOTE (added 2026-12-31): tests the LEGACY gracie.cpp, not the
+// current gracie_rulebook.cpp (see tests/test_gracie_rulebook.cpp for
+// that). See README.md's "LEGACY NOTE".
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
