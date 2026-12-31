@@ -138,6 +138,26 @@ Once a party is found unavailable, the result is terminal for that
 SignOffState (SignOffState.safe_mode) -- logged once, not re-logged on
 every subsequent call, same "don't flood the log with an unchanging
 fact" reasoning as everywhere else that already has a terminal state.
+
+Added 2026-12-30 (build-queue Job 3, safety-case C6 "every bypass
+flagged for a human"): a fault-class gate on bypass(), plus a literal
+ChainResult.bypass_flag. Only MAJOR and BOOM faults may bypass
+(Jay's rule); unknown fault class (None) is treated as MAJOR, the same
+fallback as Item C1 elsewhere in this file. A NON-URGENT fault trying
+to bypass is refused and falls through to the normal triage()/decide()
+route instead -- logged under its own "bypass_refused" kind, so a
+refusal is never silently dropped. An allowed bypass now carries
+bypass_flag=True on its ChainResult, kept separate from outcome==
+"HUMAN" so a genuine flagged bypass can't be confused with an ordinary
+step-8/9 human escalation (consensus dissent, timeout floor) that also
+ends at HUMAN but went through the full gate to get there. Two other
+places in this codebase skip part of the normal route without being
+called a bypass -- agents/ghost_mode.py and agents/escalation_watch.py
+both skip triage() (not decide(), and not the orchestrator itself) as
+a pre-existing, self-documented stand-in gap; see their own module
+docstrings. Out of scope for this job (it is not SPEC.md's bypass
+rule, and touching it is a bigger, separate job), reported here only
+because this job asked to name any such place.
 """
 
 import time
@@ -198,11 +218,15 @@ class AgentReport:
     """Generic shape for "an agent reports something to the orchestrator".
     Not tied to any existing agent's real payload shape — see module
     docstring. `value` is whatever the (synthetic, for now) caller wants
-    the rule set to evaluate."""
+    the rule set to evaluate. `fault_class` only matters alongside
+    `bypass` -- it's the fault-class gate on the bypass rule (see
+    bypass()); unset (None) is treated as MAJOR, same unknown-means-
+    major fallback used everywhere else in this file."""
     agent: str
     value: object
     timestamp: int = field(default_factory=lambda: int(time.time()))
     bypass: Optional[BypassReason] = None
+    fault_class: Optional[FaultClass] = None
 
 
 @dataclass
@@ -214,6 +238,13 @@ class ChainResult:
                   # "OVERRIDE_USED" | "HOLD_COURSE" | "SAFE_MODE"
     reason: str
     report: AgentReport
+    # True only for a genuine, allowed bypass (see bypass()) -- the
+    # literal "BYPASS FLAG for human review" SPEC.md's bypass rule
+    # requires, kept separate from outcome=="HUMAN" so a flagged
+    # bypass can't be confused with an ordinary step-8/9 human
+    # escalation (dissent, timeout floor) that reached HUMAN by the
+    # normal, fully-gated route.
+    bypass_flag: bool = False
 
 
 @dataclass
@@ -277,7 +308,7 @@ class EscalationOrchestrator:
     def _log(self, kind: str, report: AgentReport, detail: str) -> dict:
         entry = {
             "timestamp": int(time.time()),
-            "kind": kind,  # "decision" | "bypass" | "release"
+            "kind": kind,  # "decision" | "bypass" | "bypass_refused" | "release"
             "agent": report.agent,
             "detail": detail,
         }
@@ -301,10 +332,44 @@ class EscalationOrchestrator:
     def bypass(self, report: AgentReport) -> ChainResult:
         """ETHAN's need-a-human-now and any critical malfunction skip
         the gate, straight to human interaction — but still leave a
-        logged note to the orchestrator. The orchestrator never loses
-        awareness; it only doesn't get to gate the fast path."""
-        self._log("bypass", report, f"reason={report.bypass.value}")
-        return ChainResult("HUMAN", f"bypass:{report.bypass.value}", report)
+        logged note to the orchestrator, and still carry a BYPASS FLAG
+        for human review (Jay's rule, build-queue Job 3 / safety-case
+        C6: "Bypasses change speed, never rules"). The orchestrator
+        never loses awareness; it only doesn't get to gate the fast
+        path.
+
+        Fault-class gate: only MAJOR and BOOM faults may bypass. An
+        unknown fault class (None) is treated as MAJOR, the same
+        unknown-means-major fallback used everywhere else in this file
+        (SPEC.md Item C1). A NON-URGENT fault trying to bypass is
+        refused outright and sent down the normal route instead
+        (triage() then decide()) -- still logged, as its own kind, so
+        a refused attempt is never silently dropped either."""
+        resolved_class = report.fault_class if report.fault_class is not None else FaultClass.MAJOR
+        if report.fault_class is None:
+            self._log(
+                "decision", report,
+                f"bypass requested (reason={report.bypass.value}) with unknown fault "
+                "class -> treated as MAJOR",
+            )
+
+        if resolved_class == FaultClass.NON_URGENT:
+            self._log(
+                "bypass_refused", report,
+                f"reason={report.bypass.value} fault_class=NON_URGENT -> refused, "
+                "normal route only",
+            )
+            severity = self.triage(report)
+            return self.decide(report, severity)
+
+        self._log(
+            "bypass", report,
+            f"reason={report.bypass.value} fault_class={resolved_class.value} "
+            "BYPASS_FLAG=True",
+        )
+        return ChainResult(
+            "HUMAN", f"bypass:{report.bypass.value}", report, bypass_flag=True
+        )
 
     # --- step 4: orchestrator checks --------------------------------------
     def triage(self, report: AgentReport) -> Severity:

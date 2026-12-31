@@ -26,6 +26,11 @@ for a sign-off is unavailable -> Safe mode" (check_signoff_
 availability()), added 2026-12-30 (BUILD QUEUE FROM THE SAFETY CASE,
 Job 1 -- C8).
 
+Added 2026-12-30 (build-queue Job 3, safety-case C6): the bypass rule's
+fault-class gate and literal BYPASS FLAG -- only MAJOR/BOOM may bypass,
+unknown counts as MAJOR, NON-URGENT is refused and sent down the
+normal route.
+
 Run from the repo root:
 
     python -m agents.escalation_orchestrator_test
@@ -93,8 +98,8 @@ def make_orchestrator(agent_rule, own_rule, **kwargs):
     )
 
 
-def report(agent="GRACIE", value=0, bypass=None):
-    return AgentReport(agent=agent, value=value, bypass=bypass)
+def report(agent="GRACIE", value=0, bypass=None, fault_class=None):
+    return AgentReport(agent=agent, value=value, bypass=bypass, fault_class=fault_class)
 
 
 # --- step 3: unresolved items go to the orchestrator first -----------------
@@ -230,20 +235,55 @@ def test_step9_timeout_floor():
 
 def test_bypass_ethan_need_human_now():
     orch = make_orchestrator(AlwaysNominal(), AlwaysNominal())
-    r = report(agent="ETHAN", bypass=BypassReason.ETHAN_NEED_HUMAN_NOW)
+    r = report(agent="ETHAN", bypass=BypassReason.ETHAN_NEED_HUMAN_NOW, fault_class=FaultClass.MAJOR)
     result = orch.intake(r)
     assert result.outcome == "HUMAN" and result.reason == "bypass:ETHAN_NEED_HUMAN_NOW", result
+    assert result.bypass_flag is True, result
     bypasses = [e for e in orch.decision_log() if e["kind"] == "bypass"]
     assert len(bypasses) == 1 and bypasses[0]["agent"] == "ETHAN", bypasses
-    print("  ok: bypass — ETHAN's need-a-human-now skips the gate but is logged")
+    print("  ok: bypass — ETHAN's need-a-human-now skips the gate, flagged, noted, logged")
 
 
 def test_bypass_critical_malfunction():
     orch = make_orchestrator(AlwaysNominal(), AlwaysNominal())
-    r = report(agent="GRACIE", bypass=BypassReason.CRITICAL_MALFUNCTION)
+    r = report(agent="GRACIE", bypass=BypassReason.CRITICAL_MALFUNCTION, fault_class=FaultClass.BOOM)
     result = orch.intake(r)
     assert result.outcome == "HUMAN" and result.reason == "bypass:CRITICAL_MALFUNCTION", result
-    print("  ok: bypass — a critical malfunction from any agent skips the gate too")
+    assert result.bypass_flag is True, result
+    bypasses = [e for e in orch.decision_log() if e["kind"] == "bypass"]
+    assert len(bypasses) == 1 and bypasses[0]["agent"] == "GRACIE", bypasses
+    print("  ok: bypass — a critical malfunction from any agent skips the gate too, flagged")
+
+
+def test_bypass_unknown_fault_class_counts_as_major():
+    orch = make_orchestrator(AlwaysNominal(), AlwaysNominal())
+    r = report(agent="ETHAN", bypass=BypassReason.ETHAN_NEED_HUMAN_NOW)  # fault_class left unset
+    result = orch.intake(r)
+    assert result.outcome == "HUMAN" and result.bypass_flag is True, result
+    unknowns = [
+        e for e in orch.decision_log()
+        if e["kind"] == "decision" and "unknown fault" in e["detail"]
+    ]
+    assert len(unknowns) == 1, orch.decision_log()
+    print("  ok: bypass — unknown fault class counts as MAJOR (C1), still allowed to bypass")
+
+
+def test_bypass_refused_for_non_urgent_fault():
+    orch = make_orchestrator(AlwaysNominal(), AlwaysNominal())
+    r = report(
+        agent="GRACIE", bypass=BypassReason.CRITICAL_MALFUNCTION, fault_class=FaultClass.NON_URGENT
+    )
+    result = orch.intake(r)
+    # Refused -> falls through to the normal route: AlwaysNominal on
+    # both sides -> triage() NOMINAL -> decide() CLEAR, same as any
+    # ordinary non-bypass nominal report.
+    assert result.outcome == "CLEAR" and result.reason == "nominal", result
+    assert result.bypass_flag is False, result
+    refusals = [e for e in orch.decision_log() if e["kind"] == "bypass_refused"]
+    assert len(refusals) == 1 and refusals[0]["agent"] == "GRACIE", refusals
+    bypasses = [e for e in orch.decision_log() if e["kind"] == "bypass"]
+    assert len(bypasses) == 0, bypasses
+    print("  ok: bypass — a NON-URGENT fault is refused the bypass and goes the normal route")
 
 
 # --- graceful degradation when EDEN does not respond -------------------------
@@ -571,6 +611,8 @@ def main():
         test_step9_timeout_floor,
         test_bypass_ethan_need_human_now,
         test_bypass_critical_malfunction,
+        test_bypass_unknown_fault_class_counts_as_major,
+        test_bypass_refused_for_non_urgent_fault,
         test_eden_silence_window_not_yet_elapsed,
         test_eden_silence_major_fault_holds_and_is_passed,
         test_eden_silence_non_urgent_fault_still_live_is_flagged,

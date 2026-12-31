@@ -169,6 +169,9 @@ Each agent is self-sufficient in its own domain and can act without permission. 
 
 - Two cases bypass the gate: ETHAN's "I need a human now" escalation, and **any critical malfunction** from any agent.
 - A bypass goes straight to where it needs to go, and **leaves a note** to the orchestrator that it happened. The orchestrator never loses awareness; it only does not get to gate the fast path.
+- Only MAJOR and BOOM faults may bypass. A NON-URGENT fault trying to bypass is refused and sent down the normal route instead (its own rule book, then the orchestrator if unsure). An unknown fault class is treated as MAJOR (same rule as "If the fault class is unknown, treat it as major").
+- Every bypass is logged, leaves its note to the orchestrator, and carries a BYPASS FLAG for human review — same as "Bypasses change speed, never rules" (General principles) already says.
+- Status: **built and tested** — `EscalationOrchestrator.bypass()` (`agents/escalation_orchestrator.py`), the fault-class gate and `ChainResult.bypass_flag`, tested in `agents/escalation_orchestrator_test.py`. Not wired to any real agent yet (no current agent produces `AgentReport.bypass`) — same pre-existing scope boundary as the rest of this component (see "built, not wired into agents" above). Two places skip part of the normal route without being this bypass — `agents/ghost_mode.py` and `agents/escalation_watch.py` both skip triage() only (not decide(), not the orchestrator itself), a pre-existing, self-documented stand-in gap, unrelated to and unchanged by this rule.
 
 ---
 
@@ -533,7 +536,7 @@ Never judge in isolation. Each agent checks its own domain against the wider pic
 
 ## Known exceptions
 
-- **ETHAN** skips the normal orchestrator retry ladder for "I need a human now" and critical malfunctions. Deliberate, and documented as an exception. The bypass is logged to the orchestrator (see above). This changes speed, not rules — the bypass is still logged, still leaves a note, and still needs signing off (see General principles).
+- **ETHAN** skips the normal orchestrator retry ladder for "I need a human now" and critical malfunctions. Deliberate, and documented as an exception. The bypass is logged to the orchestrator (see above), gated to MAJOR/BOOM faults only, and carries a BYPASS FLAG for human review. This changes speed, not rules — the bypass is still logged, still leaves a note, still carries its flag, and still needs signing off (see General principles).
 
 ---
 
