@@ -292,7 +292,11 @@ def build_craft(rule_book, events, faults, recovered_values):
     # only (needs eden for its own _is_boom() check); StandardRelease
     # handles MAJOR/NON_URGENT; ExpectedCauseConfirmation is part A's
     # owning-agent ask-and-wait, ticked alongside both.
-    human = HumanSignoff(gracie, eden, orchestrator, faults, HUMAN_RESPONSE_DELAY_SECONDS)
+    # R2B: boom release's own settled-value check reuses SETTLE_TIME_
+    # SECONDS unchanged -- the SAME confirm_settled() check and the
+    # same reasoned floor (one Stillness window) StandardRelease
+    # already uses below, not a separately invented number.
+    human = HumanSignoff(gracie, eden, orchestrator, faults, HUMAN_RESPONSE_DELAY_SECONDS, SETTLE_TIME_SECONDS)
     standard_release = StandardRelease(gracie, eden, faults, SETTLE_TIME_SECONDS)
     expected_cause_confirmation = ExpectedCauseConfirmation(
         gracie, eden, events, EVENT_OWNERS, CONFIRM_WINDOW_SECONDS,
@@ -344,12 +348,12 @@ def run_scored(rule_book, timestamps, values, events, faults, use_expected_cause
                                  expected_cause_owners=owners)
         craft["human"].tick(second_offset)  # Item 3b: may clear_fault() a released channel this cycle (BOOM only)
         for channel, value in craft["human"].released_this_tick:
-            craft["ghost"].ghost_check_release(channel, value, real_released=True)
+            craft["ghost"].ghost_check_release(channel, value, real_released=True, second_offset=second_offset)
         craft["standard_release"].tick(second_offset)  # fault-clearing job: MAJOR/NON_URGENT release
         craft["expected_cause_confirmation"].tick(second_offset)  # EDEN expected-boom-readings job
         craft["fix_and_recover"].tick(second_offset)  # fix-and-recover job: propose/sign off/release/re-check
         for channel, value in craft["fix_and_recover"].released_this_tick:
-            craft["ghost"].ghost_check_release(channel, value, real_released=True)
+            craft["ghost"].ghost_check_release(channel, value, real_released=True, second_offset=second_offset)
         for check in craft["fix_and_recover"].fix_checks_this_tick:
             craft["ghost"].ghost_check_fix(
                 check["channel"], check["value"],
@@ -597,6 +601,18 @@ def run_scenario(rule_book, blueprint, scenario_seed, timing_seed):
         safe_state_time = score_safe_state_time(aggregate_log)
         ghost_log = craft["ghost"].comparison_log()
         ghost_disagreements = [g for g in ghost_log if not g["agree"]]
+        # R2B: R2's own finding was that job11's report only ever kept
+        # the disagreement COUNT for RELEASE_CHECK comparisons, never
+        # the comparison records themselves -- discarded every time,
+        # so a disagreement could never be re-examined without a rerun.
+        # ghost_check_release() (agents/ghost_mode.py) now carries
+        # enough on every entry (timestamp, value, bound) to fix that;
+        # tagged with this scenario's own seeds here, since ghost mode
+        # itself has no idea what seed it's running under.
+        release_check_disagreements = [
+            dict(g, scenario_seed=scenario_seed, timing_seed=timing_seed)
+            for g in ghost_disagreements if g["health"] == "RELEASE_CHECK"
+        ]
         # Fault-clearing job (9 November 2026): every question/answer,
         # logged (Jay's own rule) -- pulled into the report so the
         # mechanisms' real activity is visible, not just inferred from
@@ -614,6 +630,7 @@ def run_scenario(rule_book, blueprint, scenario_seed, timing_seed):
             "safe_state_time": safe_state_time,
             "ghost_mode_comparisons": len(ghost_log),
             "ghost_mode_disagreements": len(ghost_disagreements),
+            "release_check_disagreements": release_check_disagreements,
             "expected_cause_confirmation_log": confirmation_log,
             "standard_release_log": release_log,
             "fix_and_recover_log": fix_and_recover_log,
@@ -632,7 +649,8 @@ def run_scenario(rule_book, blueprint, scenario_seed, timing_seed):
         print(f"    background false alarms (channels): {list(background.keys())}")
         print(f"    EDEN SAFE_MODE samples: {eden_safe_mode_samples}")
         print(f"    safe-state time: {safe_state_time}")
-        print(f"    ghost mode: {len(ghost_log)} comparisons, {len(ghost_disagreements)} disagreements")
+        print(f"    ghost mode: {len(ghost_log)} comparisons, {len(ghost_disagreements)} disagreements "
+              f"({len(release_check_disagreements)} RELEASE_CHECK)")
         n_confirmed = sum(1 for e in confirmation_log if e["outcome"] == "confirmed")
         n_raised = sum(1 for e in confirmation_log if e["outcome"].startswith("raised"))
         print(f"    expected-cause confirmation: {n_confirmed} confirmed, {n_raised} raised, "

@@ -72,6 +72,10 @@ JOBS = [
     # same reasoning as the 2026-11-06/2026-12-31 batches above.
     ("job11_ghost_excusal_50seeds", "bg_jobs.queue.job11_ghost_excusal_50seeds",
      "Sim, same 50 seeds as job1/job9, ghost-mode excusal-awareness fix wired in (Job 7)"),
+    # 2027-01-01 (BUILD QUEUE ROUND 2, R2B) -- appended, not inserted,
+    # same reasoning as every batch above.
+    ("job12_boom_release_settled_50seeds", "bg_jobs.queue.job12_boom_release_settled_50seeds",
+     "Sim, same 50 seeds as job1/job9/job11, boom-release settled check wired in (R2B)"),
 ]
 
 PROOF_EXE_DEFAULT = os.path.join(

@@ -376,6 +376,27 @@ def test_ghost_check_release_disagrees_when_value_is_still_out_of_bounds():
     print("  ok: ghost_check_release genuinely disagrees when the value itself isn't back in bounds")
 
 
+def test_ghost_check_release_records_seed_agnostic_disagreement_fields():
+    """R2B (BUILD QUEUE ROUND 2): R2's own finding was that the real
+    50-seed run only ever persisted a disagreement COUNT, never the
+    comparison itself -- thrown away every time. `second_offset`,
+    `value`, and the channel's own `bound` must now all be on the
+    record, so a disagreement can be re-examined directly (the caller
+    tags it with a seed afterwards -- sim/run_sim_test.py -- this
+    harness has no idea what seed it's running under)."""
+    bus = EventBus()
+    eden = EdenAgent(bus, level_bounds_table={"engine_bay_temp": (10.0, 50.0)})
+    harness = GhostModeHarness(bus, eden, make_orchestrator())
+
+    agree = harness.ghost_check_release("engine_bay_temp", 65.0, real_released=True, second_offset=20354.0)
+    assert agree is False
+    entry = harness.comparison_log()[-1]
+    assert entry["timestamp"] == 20354.0, entry
+    assert entry["value"] == 65.0, entry
+    assert entry["bound"] == [10.0, 50.0], entry
+    print("  ok: ghost_check_release records timestamp/value/bound on every entry, not just the outcome")
+
+
 def test_ghost_check_fix_agrees_when_ground_truth_matches_the_real_approval():
     """Fix-and-recover job addendum: the real mutual sign-off is
     value-based (confirm_settled); the ghost's own independent view is
@@ -421,6 +442,7 @@ def main():
         test_harness_failure_never_affects_eden_or_the_bus,
         test_ghost_check_release_agrees_when_value_is_genuinely_within_bounds,
         test_ghost_check_release_disagrees_when_value_is_still_out_of_bounds,
+        test_ghost_check_release_records_seed_agnostic_disagreement_fields,
         test_ghost_check_fix_agrees_when_ground_truth_matches_the_real_approval,
         test_ghost_check_fix_disagrees_when_ground_truth_and_the_real_approval_differ,
     ]

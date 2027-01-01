@@ -121,7 +121,7 @@ class GhostModeHarness:
         convention as EscalationOrchestrator.decision_log()."""
         return list(self._comparison_log)
 
-    def ghost_check_release(self, channel, value, real_released):
+    def ghost_check_release(self, channel, value, real_released, second_offset=None):
         """Fault-clearing job addendum (Ccode update.txt, "JAY --
         ADDITION... the ORCHESTRATOR in the sim"): "The orchestrator's
         ghost gives its own would-be sign-off answer for every
@@ -139,17 +139,32 @@ class GhostModeHarness:
         (e.g. a kick still decaying the instant the fault's own window
         closes). Counted into the SAME comparison log/agree field
         run_scored() already reads for ghost_mode_disagreements --
-        not a new, separate metric."""
+        not a new, separate metric.
+
+        Added 2027-01-01 (BUILD QUEUE ROUND 2, R2B): R2's own finding
+        was that this log only ever let callers count disagreements
+        (`len(ghost_disagreements)`), never re-examine one -- the
+        actual comparison (reading, bound, which way each side called
+        it) was computed, then thrown away, every time. `second_offset`
+        (the caller already has it, same as every other tick-driven
+        caller in this mesh) and the channel's own level bounds are
+        now carried on every entry, not just RELEASE_CHECK's two
+        existing outcome fields, so a future disagreement can be
+        re-examined directly from the saved record instead of needing
+        a rerun."""
+        bound = self.eden.level_bounds_table.get(channel)
         ghost_would_release = self.eden.confirm_settled(channel, value)
         agree = ghost_would_release == real_released
         self._comparison_log.append({
-            "timestamp": None,
+            "timestamp": second_offset,
             "source": channel,
             "health": "RELEASE_CHECK",
             "ghost_outcome": "RELEASE" if ghost_would_release else "WITHHOLD",
             "ghost_reason": "boom_release_ghost_check",
             "old_wiring_status": "RELEASE" if real_released else "WITHHOLD",
             "agree": agree,
+            "value": value,
+            "bound": list(bound) if bound is not None else None,
         })
         if not agree:
             self.logger.warning(
