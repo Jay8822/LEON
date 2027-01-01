@@ -1,5 +1,11 @@
 # agents/halia_test.py
 # Updated 2026-07-27 — malformed-payload check now announces itself and asserts the outcome, rather than a bare ERROR line with no context. Jay Pratt + AI (Claude, Anthropic).
+# Updated 2027-01-01 — BUILD QUEUE ROUND 2, R1: this file defined no
+# `test_` function, so pytest collected it (matches the test_*.py
+# glob) but silently ran zero checks from it. Wrapped the existing
+# checks in test_halia_crew_message_handling() so pytest actually runs
+# them; main() is now a thin wrapper, same manual-run entry point as
+# before. Jay Pratt + AI (Claude Sonnet 5, Anthropic).
 """Manual check for HALIA's crew-message handling. Run from the repo root:
 
     python -m agents.halia_test
@@ -29,7 +35,7 @@ class DummyCoordinator:
         return True
 
 
-def main():
+def test_halia_crew_message_handling():
     bus = EventBus()
     responses = []
     bus.subscribe("crew/response", lambda p: (responses.append(p), print(f"PUBLISH: crew/response {p}")))
@@ -51,6 +57,10 @@ def main():
     halia.on_crew_message({"message": "missing sender"})
     assert len(responses) == 2, "malformed payload should not have produced a crew response"
     print("  ok: malformed payload rejected, no response published, HALIA still running")
+
+
+def main():
+    test_halia_crew_message_handling()
 
 
 if __name__ == "__main__":

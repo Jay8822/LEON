@@ -1,5 +1,11 @@
 # agents/lunae_test.py
 # Added 2026-07-27 — LUNAE had no standalone test; added while fixing its coordinator-visibility gap. Jay Pratt + AI (Claude, Anthropic).
+# Updated 2027-01-01 — BUILD QUEUE ROUND 2, R1: this file defined no
+# `test_` function, so pytest collected it (matches the test_*.py
+# glob) but silently ran zero checks from it. Wrapped the existing
+# checks in test_lunae_nav_reporting() so pytest actually runs them;
+# main() is now a thin wrapper, same manual-run entry point as before.
+# Jay Pratt + AI (Claude Sonnet 5, Anthropic).
 """Manual check for LUNAE's nav reporting, including the SystemCoordinator
 visibility fix: telemetry-driven and command-driven nav updates must both
 reach the coordinator, not just the command-driven one.
@@ -21,7 +27,7 @@ class TelemetryPacket:
         self.timestamp = timestamp
 
 
-def main():
+def test_lunae_nav_reporting():
     bus = EventBus()
     coordinator = SystemCoordinator(bus, crossing_timeout_seconds=5.0)  # fixture value, not real hardware timing
     lunae = LunaeAgent(bus)
@@ -48,6 +54,10 @@ def main():
     print(f"  ok: command-driven nav update reached coordinator: {status}")
 
     print("All LUNAE nav-reporting checks passed.")
+
+
+def main():
+    test_lunae_nav_reporting()
 
 
 if __name__ == "__main__":
