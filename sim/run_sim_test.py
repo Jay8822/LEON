@@ -342,6 +342,7 @@ def run_scored(rule_book, timestamps, values, events, faults, use_expected_cause
         owners = active_expected_cause_owners(events, second_offset) if use_expected_causes else None
         gracie.process_readings(readings, timestamp=t.timestamp(), expected_causes=expected,
                                  expected_cause_owners=owners)
+        craft["chester"].tick(second_offset)  # Job 6's slow-pattern watch (and ghost-memory refresh) -- see module docstring
         craft["human"].tick(second_offset)  # Item 3b: may clear_fault() a released channel this cycle (BOOM only)
         for channel, value in craft["human"].released_this_tick:
             craft["ghost"].ghost_check_release(channel, value, real_released=True)
@@ -604,6 +605,13 @@ def run_scenario(rule_book, blueprint, scenario_seed, timing_seed):
         confirmation_log = craft["expected_cause_confirmation"].question_log()
         release_log = craft["standard_release"].question_log()
         fix_and_recover_log = craft["fix_and_recover"].question_log()
+        # Job 6's slow-pattern watch, now actually ticking in the sim
+        # (R3, BUILD QUEUE ROUND 2): every fresh pattern CHESTER ever
+        # declared, plus whatever's still open/held at the run's end --
+        # CHESTER has no authority, this is observation only (see
+        # agents/chester.py's module docstring, point 6).
+        chester_slow_pattern_history = craft["chester"].slow_pattern_history()
+        chester_held_patterns = craft["chester"].held_patterns()
 
         scenario_report["runs"][label] = {
             "fault_detection": fault_scores,
@@ -617,6 +625,8 @@ def run_scenario(rule_book, blueprint, scenario_seed, timing_seed):
             "expected_cause_confirmation_log": confirmation_log,
             "standard_release_log": release_log,
             "fix_and_recover_log": fix_and_recover_log,
+            "chester_slow_pattern_history": chester_slow_pattern_history,
+            "chester_held_patterns_at_end": chester_held_patterns,
         }
         for fs in fault_scores:
             combined = fs["senses"]["combined"]
@@ -644,6 +654,8 @@ def run_scenario(rule_book, blueprint, scenario_seed, timing_seed):
         n_recheck_passed = sum(1 for e in fix_and_recover_log if e["outcome"] == "recheck_passed")
         print(f"    fix-and-recover: {n_fixed} fixed, {n_fix_failed} fix failed, "
               f"{n_recheck_passed} recheck passed, {len(fix_and_recover_log)} log entries")
+        print(f"    CHESTER slow patterns: {len(chester_slow_pattern_history)} declared, "
+              f"{len(chester_held_patterns)} still held at run end")
     return scenario_report
 
 
