@@ -61,8 +61,51 @@ point (same "not an active alert, just a recurring reminder" idea as
 EscalationOrchestrator's own light_flag_tick()), not something to
 suppress on repeat calls.
 
-No invented numbers: refresh_period_seconds, max_layers and
-is_irrelevant are all required constructor arguments, no defaults.
+6. Slow patterns -- added 2026-12-31 (Job 6, "Ccode update.txt", "JAY --
+   JOB 6 ANSWERS"). SPEC.md's "repeating coincidences" bullet has two
+   different readings; Jay picked Candidate B: sustained "noticed,
+   never flagged" activity on ONE channel -- jump, or a leash pull that
+   reaches soft but never escalates to FAULT -- the already-proven gap
+   from sim/RESULTS.md and confirmed at full scale in real_data_tests/
+   esa_adb/RESULTS.md (leash never fires once across all 105 monitored
+   channels, while jump fires in the millions).
+
+   Mechanism, per (agent, channel):
+   - CHESTER counts "noticed" events -- every "jump", and every
+     "warning_entered" that resolves via "leash_settled" rather than
+     escalating to FAULT (a bare "warning_left" with no matching
+     "leash_settled" means it already escalated through the normal
+     chain -- see on_watch()) -- across the last
+     `slow_pattern_window_layers` of his own ghost-memory layers
+     (Jay's answer 2: reuse the existing layering, not a new timer).
+   - A fresh pattern is declared the moment that count first reaches
+     `slow_pattern_threshold` (Jay's answer 3) since the pattern was
+     last closed. CHESTER tells the owning agent exactly once per
+     fresh pattern (owning_agents[agent].consider_slow_pattern(channel,
+     note)) and then watches quietly -- no re-telling while it's still
+     open (Jay's answer 5).
+   - The owning agent decides, from its OWN existing verdict for that
+     channel, not a new check CHESTER invents. "Already dealing with
+     it" (already WARNING/FAULT) gets logged and nothing more. "Keep
+     holding" (still NOMINAL by the agent's own rule book despite the
+     repetition) adds the channel to held_patterns(), which gets the
+     same recurring light-flag reminder as open_items(), every tick,
+     until it closes.
+   - A pattern (held or not) closes once the channel goes
+     `slow_pattern_close_quiet_layers` consecutive layers with zero
+     noticed events (Jay's answer 4) -- CHESTER then forgets it was
+     notified, so a genuinely fresh recurrence later can trigger again.
+   - owning_agents is a plain {agent_name: agent_object} lookup (Jay's
+     answer 6): generic, so any later-announcing agent can be added,
+     but only GRACIE is wired in today -- she's the only one who
+     announces on "chester/watch" at all (see agents/gracie.py).
+     CHESTER never flags or acts on his own either way -- same "PA, not
+     a manager" rule as everything else in this file.
+
+No invented numbers: refresh_period_seconds, max_layers, is_irrelevant,
+slow_pattern_window_layers, slow_pattern_threshold,
+slow_pattern_close_quiet_layers and owning_agents are all required
+constructor arguments, no defaults.
 """
 
 from collections import deque
@@ -83,6 +126,10 @@ class ChesterAgent:
         refresh_period_seconds: float,
         max_layers: int,
         is_irrelevant: Callable[[dict], bool],
+        slow_pattern_window_layers: int,
+        slow_pattern_threshold: int,
+        slow_pattern_close_quiet_layers: int,
+        owning_agents: Dict[str, object],
     ):
         self.logger = setup_agent_logger("chester")
         self.bus = bus
@@ -90,12 +137,34 @@ class ChesterAgent:
         self.refresh_period_seconds = refresh_period_seconds
         self.max_layers = max_layers
         self.is_irrelevant = is_irrelevant
+        self.slow_pattern_window_layers = slow_pattern_window_layers
+        self.slow_pattern_threshold = slow_pattern_threshold
+        self.slow_pattern_close_quiet_layers = slow_pattern_close_quiet_layers
+        self.owning_agents = owning_agents
 
         self._permanent_log: List[dict] = []  # raw log -- never edited, never deleted
         self._layers: Deque[List[dict]] = deque()
         self._current_layer: List[dict] = []
         self._layer_started_at: Optional[float] = None
         self._open_items: Dict[Tuple[str, str], dict] = {}  # (agent, channel) -> entry
+
+        # Slow patterns (module docstring, point 6). Per (agent, channel):
+        # _slow_pattern_counts -- deque of "noticed" counts, one per
+        # ghost-memory layer, rightmost always the CURRENT (still open)
+        # layer, trimmed to slow_pattern_window_layers from the left.
+        # _slow_pattern_notified -- present only while CHESTER has told
+        # the owning agent about the still-open pattern (any outcome);
+        # maps to that outcome. _held_patterns -- subset of notified
+        # channels where the owning agent said "keep holding"; gets the
+        # recurring light-flag reminder. _slow_pattern_quiet -- per
+        # notified key, consecutive sealed layers with zero noticed
+        # events, used to close the pattern. _slow_pattern_history --
+        # every fresh pattern ever declared, for traceability/reporting.
+        self._slow_pattern_counts: Dict[Tuple[str, str], Deque[int]] = {}
+        self._slow_pattern_notified: Dict[Tuple[str, str], str] = {}
+        self._held_patterns: Dict[Tuple[str, str], dict] = {}
+        self._slow_pattern_quiet: Dict[Tuple[str, str], int] = {}
+        self._slow_pattern_history: List[dict] = []
 
         self.bus.subscribe("chester/watch", self.on_watch)
         self.bus.subscribe("chester/heartbeat_ping", self.on_heartbeat_ping)
@@ -114,13 +183,115 @@ class ChesterAgent:
 
         key = (entry.get("agent"), entry.get("channel"))
         kind = entry.get("kind")
+        had_open_item = key in self._open_items
         if kind == "warning_entered":
             self._open_items[key] = entry
         elif kind in _CLOSING_KINDS:
             self._open_items.pop(key, None)
 
+        # Slow patterns (module docstring, point 6): "jump" always
+        # counts as noticed; "leash_settled" counts only when it just
+        # closed a real open item -- that's the "reached soft, never
+        # escalated to FAULT" case. A bare "warning_left" (no matching
+        # "leash_settled") means the pull escalated to hard leash
+        # instead, already handled through the normal escalation chain
+        # -- never counted here.
+        noticed = kind == "jump" or (kind == "leash_settled" and had_open_item)
+        if noticed:
+            self._record_noticed(key, entry)
+
     def open_items(self) -> List[dict]:
         return list(self._open_items.values())
+
+    # --- slow patterns (module docstring, point 6) -----------------------
+    def _record_noticed(self, key: Tuple[str, str], entry: dict):
+        counts = self._slow_pattern_counts.setdefault(key, deque([0]))
+        counts[-1] += 1
+        total = sum(counts)
+        if total >= self.slow_pattern_threshold and key not in self._slow_pattern_notified:
+            self._declare_fresh_pattern(key, entry, total)
+
+    def _declare_fresh_pattern(self, key: Tuple[str, str], entry: dict, total: int):
+        agent, channel = key
+        note = (
+            f"{total} noticed events (jump / un-escalated soft leash) within the last "
+            f"{self.slow_pattern_window_layers} ghost-memory layer(s), threshold "
+            f"{self.slow_pattern_threshold}"
+        )
+        flag = {
+            "kind": "slow_pattern_declared", "agent": agent, "channel": channel,
+            "timestamp": entry.get("timestamp"), "count": total, "note": note,
+        }
+        self._permanent_log.append(flag)
+        self._current_layer.append(flag)
+        self.logger.info(f"SLOW PATTERN: {agent}/{channel}: {note}")
+
+        owning_agent = self.owning_agents.get(agent)
+        if owning_agent is None:
+            self.logger.warning(
+                f"{agent}: no owning-agent reference wired in for '{channel}' -- "
+                "slow pattern noted but not handed back"
+            )
+            outcome = "NO_OWNER"
+        else:
+            outcome = owning_agent.consider_slow_pattern(channel, note)
+            self.logger.info(f"{agent}/{channel}: slow pattern handed to owning agent -- outcome={outcome}")
+
+        self._slow_pattern_notified[key] = outcome
+        self._slow_pattern_quiet[key] = 0
+        self._slow_pattern_history.append({
+            "agent": agent, "channel": channel, "timestamp": entry.get("timestamp"),
+            "count": total, "outcome": outcome,
+        })
+        if outcome == "KEEP_HOLDING":
+            self._held_patterns[key] = {
+                "agent": agent, "channel": channel, "note": note,
+                "declared_at": entry.get("timestamp"),
+            }
+
+    def _update_slow_pattern_quiet_layers(self):
+        """Called from _refresh_layer(), on the layer that's about to
+        seal (counts[-1] still holds that layer's final count) --
+        before it rolls into a fresh one. A notified key with zero
+        noticed events in the layer that just ended extends its quiet
+        streak; any activity resets it. Reaching
+        slow_pattern_close_quiet_layers closes the pattern."""
+        for key in list(self._slow_pattern_notified.keys()):
+            counts = self._slow_pattern_counts.get(key)
+            sealed_count = counts[-1] if counts else 0
+            if sealed_count == 0:
+                self._slow_pattern_quiet[key] = self._slow_pattern_quiet.get(key, 0) + 1
+            else:
+                self._slow_pattern_quiet[key] = 0
+            if self._slow_pattern_quiet[key] >= self.slow_pattern_close_quiet_layers:
+                self._close_slow_pattern(key)
+
+    def _close_slow_pattern(self, key: Tuple[str, str]):
+        agent, channel = key
+        self._slow_pattern_notified.pop(key, None)
+        self._slow_pattern_quiet.pop(key, None)
+        was_held = self._held_patterns.pop(key, None) is not None
+        self.logger.info(
+            f"{agent}/{channel}: slow pattern closed -- quiet for "
+            f"{self.slow_pattern_close_quiet_layers} layer(s)" + (" (was held)" if was_held else "")
+        )
+
+    def _roll_slow_pattern_layers(self):
+        """Every tracked key's per-layer count deque gets a fresh 0 for
+        the layer that's about to start, trimmed to the last
+        slow_pattern_window_layers -- same rolling-window idea as
+        CHESTER's own ghost memory, just one number per layer instead
+        of a list of entries."""
+        for counts in self._slow_pattern_counts.values():
+            counts.append(0)
+            while len(counts) > self.slow_pattern_window_layers:
+                counts.popleft()
+
+    def held_patterns(self) -> List[dict]:
+        return list(self._held_patterns.values())
+
+    def slow_pattern_history(self) -> List[dict]:
+        return list(self._slow_pattern_history)
 
     # --- the ticking clock: ghost memory refresh + light-flag reminders -
     def tick(self, now_seconds: float):
@@ -139,7 +310,18 @@ class ChesterAgent:
                 f"since kind={entry.get('kind')} at t={entry.get('timestamp')}"
             )
 
+        for (agent, channel), held in self._held_patterns.items():
+            self.logger.info(
+                f"light flag (recurring, not an active alert): {agent}/{channel} slow pattern "
+                f"still held -- {held['note']}"
+            )
+
     def _refresh_layer(self):
+        # Slow patterns (module docstring, point 6): must read the
+        # about-to-be-sealed layer's counts BEFORE it rolls into a
+        # fresh one -- both below depend on that ordering.
+        self._update_slow_pattern_quiet_layers()
+        self._roll_slow_pattern_layers()
         self._current_layer = []
         self._layers.append(self._current_layer)
         if len(self._layers) > self.max_layers:

@@ -80,6 +80,14 @@ NON_URGENT_FAULT_WINDOW_SECONDS = 60.0
 LIGHT_FLAG_CYCLE_MINUTES = 10.0
 CHESTER_REFRESH_PERIOD_SECONDS = 600.0
 CHESTER_MAX_LAYERS = 6
+# Slow patterns (Job 6, 2026-12-31): sim-only labelled fixture values,
+# same "no real numbers yet" convention as everything else in this
+# file -- not claimed as real craft thresholds (Jay's answer 3: those
+# come from real craft data later). Reused at CHESTER_MAX_LAYERS' own
+# scale rather than invented fresh.
+CHESTER_SLOW_PATTERN_WINDOW_LAYERS = CHESTER_MAX_LAYERS
+CHESTER_SLOW_PATTERN_THRESHOLD = 5
+CHESTER_SLOW_PATTERN_CLOSE_QUIET_LAYERS = 3
 # Item 3b, Jay's approved change 6: same scale as CHESTER's own
 # refresh period, not a new invented number -- a sim-only "how often
 # a human actually checks in" delay, not a real spacecraft parameter.
@@ -269,6 +277,13 @@ def build_craft(rule_book, events, faults, recovered_values):
         refresh_period_seconds=CHESTER_REFRESH_PERIOD_SECONDS,
         max_layers=CHESTER_MAX_LAYERS,
         is_irrelevant=lambda item: False,
+        slow_pattern_window_layers=CHESTER_SLOW_PATTERN_WINDOW_LAYERS,
+        slow_pattern_threshold=CHESTER_SLOW_PATTERN_THRESHOLD,
+        slow_pattern_close_quiet_layers=CHESTER_SLOW_PATTERN_CLOSE_QUIET_LAYERS,
+        # Job 6, Jay's answer 6: generic lookup, only GRACIE wired in --
+        # she's the only agent in this sim that announces on
+        # "chester/watch" at all.
+        owning_agents={"GRACIE": gracie},
     )
     ghost = GhostModeHarness(bus, eden, orchestrator)
     ethan = EthanAgent(bus)

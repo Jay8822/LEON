@@ -59,6 +59,15 @@ JOBS = [
      "Per-event catch rate on job 7's clock-health results"),
     ("job9_sim_50seeds_rescored", "bg_jobs.queue.job9_sim_50seeds_rescored",
      "Sim, same 50 seeds as job 1, rescored with the fixed score_faults()"),
+    # 2026-12-31 (Job 6, CHESTER slow patterns) -- appended, not inserted,
+    # same reasoning as the 2026-11-06 batch above. ESA-ADB's raw data/
+    # folder is empty on this machine (gitignored, never committed,
+    # re-downloaded here rather than assumed present) -- download must
+    # run, and be verified, before job10 can read any channel series.
+    ("download_esa_adb", "real_data_tests.esa_adb.download_esa_adb",
+     "Re-download ESA-ADB Mission1/Mission2 (7.9GB, MD5-verified) -- data/ is empty on this machine"),
+    ("job10_chester_slow_pattern", "bg_jobs.queue.job10_chester_slow_pattern",
+     "CHESTER slow-pattern rerun, all 105 monitored ESA-ADB channels, both settings (Job 6)"),
 ]
 
 PROOF_EXE_DEFAULT = os.path.join(

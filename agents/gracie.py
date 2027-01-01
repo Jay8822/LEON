@@ -175,6 +175,15 @@ Interpretive calls made, agreed with Jay before building (see
     bounds does NOT clear it (same one-way-ratchet reasoning as
     `latched_severity` itself) -- only clear_fault, or leash's own
     self-settle exception, clears it to None.
+15. Added 2026-12-31 (Job 6, CHESTER's slow-pattern hand-back --
+    consider_slow_pattern()): GRACIE decides from her OWN existing
+    `latched_severity` for the channel, at the moment CHESTER asks --
+    not a new, separate check. Already off-NOMINAL -> she's already
+    dealing with it through her normal escalation chain, "DEALING_WITH_
+    IT". NOMINAL -> nothing is off by her own rule book despite the
+    repetition, "KEEP_HOLDING" -- CHESTER keeps watching, GRACIE does
+    nothing differently. Doesn't touch process_readings() or any
+    verdict logic; purely a read of state already there.
 
 No invented numbers: every ChannelRule field is required, no
 defaults (see agents/gracie_rulebook.py). Real callers and tests alike
@@ -329,6 +338,40 @@ class GracieAgent:
         self.logger.info(f"Cleared fault for {channel if channel else 'all channels'}")
         self._recompute_aggregate()
         self.report_health(timestamp)
+
+    # --- CHESTER's slow-pattern hand-back (Job 6, 2026-12-31) -----------
+    def consider_slow_pattern(self, channel: str, note: str) -> str:
+        """CHESTER noticed sustained "noticed, never flagged" activity
+        (jump, or soft leash that never escalates) on this channel and
+        is handing it back, per SPEC.md's "the owning agent makes every
+        decision": GRACIE decides using her OWN existing verdict for
+        this channel (`latched_severity`, whatever process_readings()
+        already latched), not a new, separate check invented for
+        CHESTER. Already WARNING or FAULT -> she's already dealing with
+        it through her own normal escalation chain (self-check ->
+        orchestrator -> EDEN); nothing new for CHESTER to do. NOMINAL ->
+        nothing is off by her own rule book despite the repetition, so
+        she tells CHESTER to keep holding and watching. `note` is
+        CHESTER's own description of what he noticed -- logged for
+        traceability, not otherwise interpreted here; GRACIE decides
+        from her own state, never from CHESTER's narrative."""
+        state = self._states.get(channel)
+        if state is None:
+            self.logger.warning(
+                f"consider_slow_pattern for unrecognized channel '{channel}' -- no rule book entry, ignored"
+            )
+            return "UNKNOWN_CHANNEL"
+        if state.latched_severity != "NOMINAL":
+            self.logger.info(
+                f"{channel}: CHESTER flagged a slow pattern ({note}) -- already "
+                f"{state.latched_severity}, dealing with it through the normal escalation chain"
+            )
+            return "DEALING_WITH_IT"
+        self.logger.info(
+            f"{channel}: CHESTER flagged a slow pattern ({note}) -- NOMINAL by my own rule book, "
+            "keep holding and watching"
+        )
+        return "KEEP_HOLDING"
 
     # --- clock health, checked before any sense uses the timestamp ----
     def _process_clock(self, channel: str, state: _ChannelState, timestamp: float) -> bool:
