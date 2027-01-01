@@ -26,6 +26,24 @@ Interpretive calls made this pass, agreed with Jay before building
    is a known, named gap, not a quiet shortcut — the orchestrator is
    not yet doing real independent validation on GRACIE's faults, and
    won't be until real rule data exists.
+   UPDATE, 2027-01-01 (BUILD QUEUE FROM THE SAFETY CASE, Job 7,
+   ghost-excusal-awareness): that "straight to decide()" line is now
+   only true once a genuinely unexcused channel exists in the report.
+   Before this round, `_handle` read nothing but the aggregate
+   `system_health` — it had no way to tell a FAULT entirely caused by
+   an excused BOOM channel (EDEN's own, already-built pass — see
+   agents/eden.py's `classify_fault_class`) apart from a real one, so
+   it always assumed escalation was needed even on cycles where EDEN's
+   real reaction correctly stays MONITORING. This harness now calls
+   `eden.classify_fault_class(payload)` — the exact same real,
+   already-tested excusal pass EDEN runs on herself for this same
+   event, not a second, independently invented rule — before deciding
+   whether there's anything left to escalate. `None` (every non-NOMINAL
+   channel excused-BOOM) is logged as its own outcome and never reaches
+   decide(); anything else goes straight to decide() with
+   Severity.VIOLATED exactly as before. Found and fixed after
+   sim/RESULTS.md's own 50-seed rerun surfaced 59 disagreements of
+   exactly this shape (4 of 50 seeds, `with_expected_causes` only).
 
 2. "The old wiring" means EdenAgent's reaction specifically — the one
    thing that currently *acts* on a GRACIE fault (commanding
@@ -205,11 +223,6 @@ class GhostModeHarness:
         source = payload.get("source", "UNKNOWN")
         report = AgentReport(agent=source, value=payload, timestamp=payload.get("timestamp"))
 
-        # Known gap (see module docstring, point 1): no independent
-        # second check on GRACIE's faults yet. Treated as already-
-        # decided, straight to decide().
-        ghost_result = self.orchestrator.decide(report, Severity.VIOLATED)
-
         old_wiring_status = self.eden.status
         # Item C (2026-10-28): EDEN can now react with HOLD (major) as
         # well as SAFE_MODE (boom) -- both are her actually taking
@@ -223,15 +236,37 @@ class GhostModeHarness:
         # they fall back to MAJOR -> HOLD and would have shown this
         # immediately regardless).
         old_wiring_acted = old_wiring_status in ("HOLD", "SAFE_MODE")
-        ghost_would_escalate = ghost_result.outcome == "EDEN"
+
+        # Job 7 (see module docstring, point 1's 2027-01-01 update):
+        # the SAME real excusal pass EDEN just ran on this exact event
+        # (per point 2's subscription-order guarantee, she already has
+        # — old_wiring_status above already reflects it). None means
+        # every non-NOMINAL channel this cycle is an excused BOOM
+        # channel -- genuinely nothing left to escalate, so the ghost's
+        # own verdict is "no action" without ever asking the
+        # orchestrator, same as EDEN herself never asking hers.
+        fault_class = self.eden.classify_fault_class(payload)
+        if fault_class is None:
+            ghost_would_escalate = False
+            ghost_outcome = "EXCUSED_NO_ACTION"
+            ghost_reason = "every_nonnominal_channel_excused"
+        else:
+            # Known gap (see module docstring, point 1): no independent
+            # second check on GRACIE's faults yet. Treated as already-
+            # decided, straight to decide().
+            ghost_result = self.orchestrator.decide(report, Severity.VIOLATED)
+            ghost_would_escalate = ghost_result.outcome == "EDEN"
+            ghost_outcome = ghost_result.outcome
+            ghost_reason = ghost_result.reason
+
         agree = old_wiring_acted == ghost_would_escalate
 
         self._comparison_log.append({
             "timestamp": payload.get("timestamp"),
             "source": source,
             "health": health,
-            "ghost_outcome": ghost_result.outcome,
-            "ghost_reason": ghost_result.reason,
+            "ghost_outcome": ghost_outcome,
+            "ghost_reason": ghost_reason,
             "old_wiring_status": old_wiring_status,
             "agree": agree,
         })
@@ -239,7 +274,7 @@ class GhostModeHarness:
         self.logger.info(
             "GHOST COMPARISON "
             f"source={source} health={health} "
-            f"ghost_outcome={ghost_result.outcome} ghost_reason={ghost_result.reason} "
+            f"ghost_outcome={ghost_outcome} ghost_reason={ghost_reason} "
             f"old_wiring_status={old_wiring_status} "
             f"agree={agree}"
         )

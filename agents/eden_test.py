@@ -85,7 +85,9 @@ def test_cpp_python_fault_class_parity():
     test_resolve_fault_class_passes_through_a_stated_class) checks the
     exact same (causing_sense, stated-or-not) -> expected-class cases
     as this test, against gracie_rulebook_resolve_fault_class() instead
-    of _classify(). Kept as one explicit table, not generated, so a
+    of classify_fault_class() (renamed from _classify 1 January 2027,
+    build-queue Job 7 -- see agents/eden.py). Kept as one explicit
+    table, not generated, so a
     future edit to either side's fallback rule without the other shows
     up as a diff here rather than two tests that each still pass in
     isolation. causing_sense=None (no sense to look up at all) is
@@ -182,6 +184,33 @@ def test_unexcused_boom_still_commands_safe_mode_immediately():
     print("  ok: an unexcused boom crossing still commands SAFE_MODE immediately, unchanged")
 
 
+def test_classify_fault_class_is_public_for_ghost_mode_to_reuse():
+    """Build-queue Job 7 (1 January 2027, safety-case rerun): renamed
+    from the original `_classify` to a public method specifically so
+    `agents/ghost_mode.py` can call it directly -- the SAME real
+    excusal check EDEN applies to herself, not a second, independently
+    invented one. Called directly here (not just through
+    on_health_event) to pin that contract: a genuinely major channel
+    still resolves to MAJOR, and a report where every non-NOMINAL
+    channel is an excused BOOM channel resolves to None -- "genuinely
+    nothing to react to", the exact signal ghost mode now also needs."""
+    table = {
+        "fuel_flow": {"leash_hard": FaultClass.MAJOR},
+        "engine_bay_temp": {"level": FaultClass.BOOM},
+    }
+    eden, _ = make_eden(table)
+    assert eden.classify_fault_class(
+        health_payload("FAULT", {"fuel_flow": reading("FAULT", "leash_hard")})
+    ) == FaultClass.MAJOR
+
+    assert eden.classify_fault_class(
+        health_payload("WARNING", {
+            "engine_bay_temp": reading("WARNING", "level", excused=True, excused_by="ETHAN"),
+        })
+    ) is None
+    print("  ok: classify_fault_class() is directly callable and returns None when every non-NOMINAL channel is excused")
+
+
 def test_confirm_settled_checks_her_own_level_bounds_copy():
     """Standard release, step 2: EDEN re-checks the CURRENT value
     against her own copy of GRACIE's level bounds, independently of
@@ -223,6 +252,7 @@ def main():
         test_excused_boom_channel_stays_quiet_until_forced,
         test_excused_boom_channel_does_not_mask_a_genuinely_major_other_channel,
         test_unexcused_boom_still_commands_safe_mode_immediately,
+        test_classify_fault_class_is_public_for_ghost_mode_to_reuse,
         test_confirm_settled_checks_her_own_level_bounds_copy,
         test_nominal_never_escalates,
         test_default_empty_table_does_not_break_construction,

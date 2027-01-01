@@ -103,12 +103,19 @@ class EdenAgent:
                 self.logger.info(f"Mode set to: {mode}")
                 self.send_status_update()
 
-    def _classify(self, payload) -> Optional[FaultClass]:
+    def classify_fault_class(self, payload) -> Optional[FaultClass]:
         """The WORST fault class among every channel in this report
         currently at WARNING or FAULT -- not just the first one found,
         since more than one channel can be non-NOMINAL in the same
         report. Falls back to MAJOR wherever a channel's causing_sense
         has no entry in her table (SPEC.md: unknown means major).
+
+        Renamed from the original `_classify` (public now, no leading
+        underscore) 1 January 2027 (BUILD QUEUE FROM THE SAFETY CASE,
+        Job 7, ghost-excusal-awareness): `agents/ghost_mode.py` now
+        calls this directly, as the SAME real excusal check EDEN uses
+        on herself, rather than inventing a second one. Zero behaviour
+        change -- same method, same body, just a second real caller.
 
         EDEN expected-boom-readings job (9 November 2026): a BOOM-
         classed channel GRACIE excused this cycle (report's new
@@ -161,7 +168,7 @@ class EdenAgent:
             self.send_status_update()
             return
 
-        fault_class = self._classify(payload)
+        fault_class = self.classify_fault_class(payload)
         if fault_class is None:
             # Every non-NOMINAL channel this cycle was excused and
             # pending the owning agent's confirmation -- genuinely
@@ -200,7 +207,7 @@ class EdenAgent:
         tracker (sim/expected_cause_confirmation.py) can force the
         BOOM reaction directly when an excused boom-channel reading
         fails to confirm or times out, without on_health_event's own
-        health/_classify gate (which would otherwise stay quiet on an
+        health/classify_fault_class gate (which would otherwise stay quiet on an
         excused channel every cycle, correctly, until this is called).
         `reason` tags the command/log, same CommandPacket shape either
         way -- defaults to "GRACIE" for on_health_event's own calls,

@@ -19,7 +19,7 @@ Run from the repo root:
 import time
 
 from agents.eden import EdenAgent
-from agents.escalation_orchestrator import EscalationOrchestrator, SignOffParty
+from agents.escalation_orchestrator import EscalationOrchestrator, FaultClass, SignOffParty
 from agents.ghost_mode import GhostModeHarness
 from agents.gracie import GracieAgent
 from agents.gracie_rulebook import ChannelRule
@@ -46,12 +46,24 @@ def make_orchestrator(**kwargs):
     return EscalationOrchestrator(eden_rules={}, own_rules={}, **kwargs)
 
 
-def health_payload(health, source="GRACIE", timestamp=None):
-    return {
+def health_payload(health, source="GRACIE", timestamp=None, readings=None):
+    payload = {
         "system_health": health,
         "source": source,
         "timestamp": timestamp if timestamp is not None else int(time.time()),
     }
+    if readings is not None:
+        payload["readings"] = readings
+    return payload
+
+
+def reading(severity, causing_sense=None, excused=False, excused_by=None):
+    """Same shape agents/eden_test.py's own helper builds -- only the
+    keys agents/eden.py's classify_fault_class() (and therefore ghost
+    mode's reuse of it) actually reads."""
+    return {"value": 0.0, "units": "u", "severity": severity, "jump": False,
+            "sensor_health_fault": False, "causing_sense": causing_sense,
+            "excused": excused, "excused_by": excused_by}
 
 
 def build_real_wiring():
@@ -101,6 +113,126 @@ def test_fault_from_non_gracie_source_is_still_handled():
     comparisons = harness.comparison_log()
     assert comparisons[0]["source"] == "GRACIE"
     print("  ok: comparison entry records the real reporting agent's name")
+
+
+# --- Job 7 (1 January 2027): ghost mode tells an excused reading from a
+# real one, same real excusal pass EDEN applies to herself -----------------
+
+def test_excused_boom_only_fault_agrees_no_escalation_needed():
+    """The exact shape sim/RESULTS.md's 59 disagreements were: the only
+    non-NOMINAL channel is BOOM-classed and excused this cycle. EDEN's
+    own real reaction correctly stays MONITORING (agents/eden_test.py's
+    test_excused_boom_channel_stays_quiet_until_forced) -- before this
+    fix, ghost mode had no way to know that and always assumed
+    escalation was needed on any aggregate FAULT, a false disagreement.
+    decide() must never even be called here -- there is nothing for the
+    orchestrator to weigh in on once every non-NOMINAL channel is
+    excused."""
+    bus = EventBus()
+    table = {"engine_bay_temp": {"level": FaultClass.BOOM}}
+    eden = EdenAgent(bus, fault_class_table=table)
+    orchestrator = make_orchestrator()
+    bus.subscribe("telemetry/health", eden.on_health_event)
+    harness = GhostModeHarness(bus, eden, orchestrator)
+
+    bus.publish("telemetry/health", health_payload("FAULT", readings={
+        "engine_bay_temp": reading("FAULT", "level", excused=True, excused_by="ETHAN"),
+    }))
+
+    assert eden.status == "MONITORING", eden.status
+    comparisons = harness.comparison_log()
+    assert len(comparisons) == 1, comparisons
+    entry = comparisons[0]
+    assert entry["ghost_outcome"] == "EXCUSED_NO_ACTION", entry
+    assert entry["old_wiring_status"] == "MONITORING", entry
+    assert entry["agree"] is True, entry
+    assert orchestrator.decision_log() == [], "decide() must not be asked about a fully-excused report"
+    print("  ok: a FAULT driven entirely by an excused BOOM channel no longer reads as a false disagreement")
+
+
+def test_excused_boom_channel_does_not_mask_a_genuine_major_fault_for_ghost_mode_either():
+    """The complement of the test above, guarding against over-
+    correcting: an excused BOOM channel must not make ghost mode blind
+    to a DIFFERENT, genuinely major channel in the same report --
+    agents/eden_test.py's test_excused_boom_channel_does_not_mask_a_
+    genuinely_major_other_channel proves this for EDEN herself; this
+    proves ghost mode still agrees once she does react."""
+    bus = EventBus()
+    table = {
+        "engine_bay_temp": {"level": FaultClass.BOOM},
+        "fuel_flow": {"leash_hard": FaultClass.MAJOR},
+    }
+    eden = EdenAgent(bus, fault_class_table=table)
+    orchestrator = make_orchestrator()
+    bus.subscribe("telemetry/health", eden.on_health_event)
+    harness = GhostModeHarness(bus, eden, orchestrator)
+
+    bus.publish("telemetry/health", health_payload("FAULT", readings={
+        "engine_bay_temp": reading("WARNING", "level", excused=True, excused_by="ETHAN"),
+        "fuel_flow": reading("FAULT", "leash_hard"),
+    }))
+
+    assert eden.status == "HOLD", eden.status
+    entry = harness.comparison_log()[0]
+    assert entry["ghost_outcome"] == "EDEN", entry
+    assert entry["old_wiring_status"] == "HOLD", entry
+    assert entry["agree"] is True, entry
+    assert len(orchestrator.decision_log()) == 1, "a genuine major fault must still reach decide()"
+    print("  ok: an excused boom channel never hides a genuinely major fault from ghost mode either")
+
+
+def test_real_gracie_excused_boom_reading_after_a_real_fault_latch_agrees():
+    """Closest reproduction of the real 50-seed scenario (sim/RESULTS.md,
+    e.g. seed_241): a REAL GracieAgent first latches engine_bay_temp to
+    FAULT with an unexplained crossing (EDEN reacts SAFE_MODE, ghost
+    agrees, unchanged from before this fix) -- then a SECOND reading,
+    inside an expected cause's known size, matches it. GRACIE's one-way
+    ratchet (module docstring) keeps the channel latched at FAULT (never
+    downgraded), but now with `excused=True` on this cycle's report --
+    exactly the "severity=FAULT AND excused=True at once" shape
+    sim/RESULTS.md's own seed-by-seed check found. EDEN's real
+    classify_fault_class() correctly stands down; ghost mode must now
+    agree instead of reading the aggregate FAULT as unexplained."""
+    bus = EventBus()
+    rule_book = {
+        "engine_bay_temp": ChannelRule(
+            name="engine_bay_temp", units="C",
+            level_high=50.0, level_low=-50.0,
+            jump_limit=1000.0,
+            leash_window_seconds=1.0, leash_slope_limit=1000.0,
+            leash_soft_duration_seconds=1000.0, leash_hard_duration_seconds=2000.0,
+            stuck_window_seconds=1.0, min_normal_noise=0.0,
+            level_fault_class=None, jump_fault_class=None, leash_soft_fault_class=None,
+            leash_hard_fault_class=None, stillness_fault_class=None,
+            clock_fault_class=None, clock_repeated_fault_class=None,
+            clock_fault_repeat_count=3, clock_fault_repeat_window_seconds=60.0,
+        ),
+    }
+    gracie = GracieAgent(bus, rule_book)
+    eden = EdenAgent(bus, fault_class_table={"engine_bay_temp": {"level": FaultClass.BOOM}})
+    orchestrator = make_orchestrator()
+    bus.subscribe("telemetry/health", eden.on_health_event)
+    harness = GhostModeHarness(bus, eden, orchestrator)
+
+    gracie.process_readings({"engine_bay_temp": 100}, timestamp=0)  # unexplained crossing -> FAULT
+    assert eden.status == "SAFE_MODE", eden.status
+    assert harness.comparison_log()[-1]["agree"] is True
+
+    gracie.process_readings(
+        {"engine_bay_temp": 80}, timestamp=1,
+        expected_causes={"engine_bay_temp": (60.0, 120.0)},
+        expected_cause_owners={"engine_bay_temp": "ETHAN"},
+    )
+    assert eden.status == "MONITORING", eden.status  # real excusal -> EDEN correctly stands down
+
+    comparisons = harness.comparison_log()
+    assert len(comparisons) == 2, comparisons
+    entry = comparisons[-1]
+    assert entry["ghost_outcome"] == "EXCUSED_NO_ACTION", entry
+    assert entry["old_wiring_status"] == "MONITORING", entry
+    assert entry["agree"] is True, entry
+    assert len(orchestrator.decision_log()) == 1, "only the first, genuinely unexcused cycle should reach decide()"
+    print("  ok: a real GracieAgent's excused-after-latched FAULT agrees end to end, no false disagreement")
 
 
 # --- WARNING/NOMINAL never reach the orchestrator ---------------------------
@@ -280,6 +412,9 @@ def main():
     tests = [
         test_fault_report_reaches_orchestrator_and_agrees_with_eden,
         test_fault_from_non_gracie_source_is_still_handled,
+        test_excused_boom_only_fault_agrees_no_escalation_needed,
+        test_excused_boom_channel_does_not_mask_a_genuine_major_fault_for_ghost_mode_either,
+        test_real_gracie_excused_boom_reading_after_a_real_fault_latch_agrees,
         test_real_upgraded_gracie_payload_still_triggers_ghost_mode,
         test_warning_and_nominal_are_ignored,
         test_ghost_mode_depends_on_subscription_order_after_eden,
