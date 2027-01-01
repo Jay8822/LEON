@@ -68,6 +68,10 @@ JOBS = [
      "Re-download ESA-ADB Mission1/Mission2 (7.9GB, MD5-verified) -- data/ is empty on this machine"),
     ("job10_chester_slow_pattern", "bg_jobs.queue.job10_chester_slow_pattern",
      "CHESTER slow-pattern rerun, all 105 monitored ESA-ADB channels, both settings (Job 6)"),
+    # 2027-01-01 (Job 7, ghost-excusal-awareness) -- appended, not inserted,
+    # same reasoning as the 2026-11-06/2026-12-31 batches above.
+    ("job11_ghost_excusal_50seeds", "bg_jobs.queue.job11_ghost_excusal_50seeds",
+     "Sim, same 50 seeds as job1/job9, ghost-mode excusal-awareness fix wired in (Job 7)"),
 ]
 
 PROOF_EXE_DEFAULT = os.path.join(
