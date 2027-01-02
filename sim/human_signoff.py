@@ -67,20 +67,54 @@ On SAFE_MODE: calls eden.react_to_fault_class(FaultClass.BOOM, ...) --
 the SAME public method sim/expected_cause_confirmation.py already
 uses to force a BOOM reaction -- rather than writing eden.status
 directly, same "call what's already exposed" discipline as everywhere
-else in this file."""
+else in this file.
+
+Added 2027-01-01 (BUILD QUEUE ROUND 2, R2B -- "boom release needs the
+reading settled too"): R2's read-only finding explained all 131
+remaining ghost/real release disagreements as one structural gap --
+the four-way sign-off above releases on GROUND TRUTH alone (is the
+planted fault's own window still open), never on the actual reading,
+so it can release a channel that hasn't genuinely recovered yet if the
+fault's own window happens to close first. Jay's decision: a boom
+fault now releases only when BOTH are true, same "both halves
+required" rule already governing standard release (SPEC.md, EDEN
+section) --
+  1. the human four-way sign-off is complete (unchanged, still
+     ground-truth-driven -- this file's existing machinery), AND
+  2. eden.confirm_settled(channel, value) -- the SAME independent
+     level-bounds echo-check standard release already uses -- has been
+     true CONTINUOUSLY for settle_time_seconds (a new required
+     constructor parameter, no default, same "sim-only class, not a
+     shared ChannelRule field" reasoning as StandardRelease's own
+     settle_time_seconds).
+Tracked in its own `_settled_since` dict, independent of the sign-off
+clock -- it starts the instant confirm_settled() first reads True for
+a latched boom channel and resets to None (not "paused") the instant
+it reads False again, same "settle restarts, doesn't resume" rule as
+sim/standard_release.py. The sign-off side is untouched: confirm() is
+still asked every tick exactly as before (never weakened), only the
+ACT of releasing -- clear_fault() and recording released_this_tick --
+now additionally waits on the settled clock. A sign-off that completes
+while the reading is still unsettled is simply re-confirmed (harmless,
+same "re-sending unchanged True is harmless" precedent already in this
+file) every subsequent tick until the settled clock catches up, rather
+than releasing early and rather than being discarded and re-started."""
 
 from agents.escalation_orchestrator import AgentReport, EscalationOrchestrator, FaultClass, SignOffParty
 
 
 class HumanSignoff:
-    def __init__(self, gracie, eden, orchestrator: EscalationOrchestrator, faults, response_delay_seconds):
+    def __init__(self, gracie, eden, orchestrator: EscalationOrchestrator, faults, response_delay_seconds,
+                 settle_time_seconds):
         self.gracie = gracie
         self.eden = eden
         self.orchestrator = orchestrator
         self.faults = faults
         self.response_delay_seconds = response_delay_seconds
+        self.settle_time_seconds = settle_time_seconds
         self._fault_since = {}       # channel -> second_offset the latch started
         self._signoff_states = {}    # channel -> SignOffState, once sign-off has begun
+        self._settled_since = {}     # channel -> second_offset confirm_settled() first read True, this streak
         self.released_this_tick = []  # (channel, value) pairs released by the most recent tick() call
         self.safe_mode_triggered_this_tick = []  # (channel, value) pairs safe-moded by the most recent tick() call
 
@@ -107,6 +141,17 @@ class HumanSignoff:
                 return True
         return False
 
+    def _settled_long_enough(self, channel, second_offset):
+        """R2B: has eden.confirm_settled() read True for this channel,
+        continuously, for at least settle_time_seconds? `_settled_since`
+        is popped (not just left stale) the instant confirm_settled()
+        reads False, so a gap always means "not long enough yet", never
+        a leftover timestamp from a prior, unrelated streak."""
+        since = self._settled_since.get(channel)
+        if since is None:
+            return False
+        return second_offset - since >= self.settle_time_seconds
+
     def tick(self, second_offset):
         """Call once per cycle, after GRACIE has processed this
         cycle's readings. Releases any BOOM-classed channel whose
@@ -119,14 +164,29 @@ class HumanSignoff:
         reset every call -- orchestrator ghosting (agents/ghost_mode.
         py's ghost_check_release(), added the same round) reads this
         to know which boom releases just happened, to independently
-        re-check against."""
+        re-check against.
+
+        R2B: the human sign-off below is asked every tick exactly as
+        before, whatever its answer -- only the final release (the
+        `if result.outcome == "RELEASE"` block) additionally waits on
+        `_settled_long_enough()`, never the sign-off itself."""
         self.released_this_tick = []
         self.safe_mode_triggered_this_tick = []
         for channel, last in list(self.gracie._last_readings.items()):
             if not self._is_boom(channel):
                 self._fault_since.pop(channel, None)
                 self._signoff_states.pop(channel, None)
+                self._settled_since.pop(channel, None)
                 continue
+
+            # R2B: tracked every tick a boom fault is latched, regardless
+            # of where the sign-off clock below is at -- independent
+            # streak, same "settle restarts, doesn't resume" rule as
+            # sim/standard_release.py's own settle clock.
+            if self.eden.confirm_settled(channel, last["value"]):
+                self._settled_since.setdefault(channel, second_offset)
+            else:
+                self._settled_since.pop(channel, None)
 
             if channel not in self._fault_since:
                 self._fault_since[channel] = second_offset
@@ -152,6 +212,7 @@ class HumanSignoff:
                 self.safe_mode_triggered_this_tick.append((channel, last["value"]))
                 self._fault_since.pop(channel, None)
                 self._signoff_states.pop(channel, None)
+                self._settled_since.pop(channel, None)
                 continue
 
             if elapsed < self.response_delay_seconds:
@@ -167,7 +228,18 @@ class HumanSignoff:
             still_live = self._channel_is_within_an_active_fault(channel, second_offset)
             result = self.orchestrator.confirm(state, SignOffParty.HUMAN, not still_live)
             if result is not None and result.outcome == "RELEASE":
+                # R2B (Jay's decision from R2's finding): sign-off done
+                # is only HALF of it -- never release while EDEN's own
+                # settled check says the reading itself is still out of
+                # bounds, whatever the ground-truth sign-off says. Not
+                # settled long enough yet -> state stays exactly as it
+                # is (NOT popped), so next tick re-confirms (harmless,
+                # see module docstring) and re-checks the settled clock,
+                # instead of releasing early or discarding the sign-off.
+                if not self._settled_long_enough(channel, second_offset):
+                    continue
                 self.released_this_tick.append((channel, last["value"]))
                 self.gracie.clear_fault(channel)
                 self._fault_since.pop(channel, None)
                 self._signoff_states.pop(channel, None)
+                self._settled_since.pop(channel, None)
