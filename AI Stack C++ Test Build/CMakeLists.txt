@@ -42,9 +42,23 @@ target_link_libraries(test_gracie_rulebook PRIVATE leon_core)
 add_executable(proof_gracie_rulebook tests/proof_gracie_rulebook.cpp)
 target_link_libraries(proof_gracie_rulebook PRIVATE leon_core)
 
+# R4 (BUILD QUEUE ROUND 2, 2027-01-01): ESBMC prep for Lucas Cordeiro --
+# see VERIFY.md. ESBMC_VERIFICATION is deliberately left undefined
+# here: this build uses the harness's own non-symbolic rand() fallback
+# as a plain sanity check (esbmc_harness_sanity below), never ESBMC
+# itself -- Lucas defines ESBMC_VERIFICATION on his own ESBMC invocation
+# to get the real __VERIFIER_nondet_* built-ins instead.
+add_executable(esbmc_harness_gracie_rulebook tests/esbmc_harness_gracie_rulebook.cpp)
+target_link_libraries(esbmc_harness_gracie_rulebook PRIVATE leon_core)
+
 enable_testing()
 add_test(NAME gracie_health_state COMMAND test_gracie)
 add_test(NAME gracie_rulebook_health_state COMMAND test_gracie_rulebook)
+# Sanity check only (unseeded rand(), so deterministic run-to-run) --
+# proves the harness compiles, links, and runs without tripping its
+# own clock-rule assertion or crashing under this project's toolchains.
+# NOT an ESBMC run; see VERIFY.md.
+add_test(NAME esbmc_harness_sanity COMMAND esbmc_harness_gracie_rulebook)
 
 # Power-of-10 Rule 10 also calls for a static analyzer run daily. Wired
 # up here but not run automatically — cppcheck isn't installed in every
