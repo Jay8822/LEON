@@ -76,6 +76,13 @@ JOBS = [
     # same reasoning as every batch above.
     ("job12_boom_release_settled_50seeds", "bg_jobs.queue.job12_boom_release_settled_50seeds",
      "Sim, same 50 seeds as job1/job9/job11, boom-release settled check wired in (R2B)"),
+    # 2027-01-01 (BUILD QUEUE ROUND 2, R3, sim-runs-chester) -- appended,
+    # not inserted, same reasoning as every earlier batch above. Was cut
+    # from master before R2B's job12 existed there, so job11 (not job12)
+    # was the correct baseline this job's own write-up diffed against;
+    # both jobs are independent reruns and neither depends on the other.
+    ("job13_sim_runs_chester_50seeds", "bg_jobs.queue.job13_sim_runs_chester_50seeds",
+     "Sim, same 50 seeds as job11, chester.tick() now wired in (R3)"),
 ]
 
 PROOF_EXE_DEFAULT = os.path.join(
