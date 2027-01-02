@@ -139,6 +139,17 @@ contract.
 
 ## 4. What this harness does NOT cover
 
+- **The second half of the clock rule.** `process_clock()` doesn't only
+  flag the out-of-order reading (section 3's assertion) — on the same
+  violation it also resets the time-based senses so none of them carry
+  a stale sample across the gap: jump's last-sample (`has_last_sample
+  = false`), and both the leash ring and the Stillness ring (`ring_head`/
+  `ring_count`, `stillness_ring_head`/`stillness_ring_count`, all zeroed).
+  None of that is asserted in the harness yet — it only checks
+  `clock_event`/`severity` on the violating call itself, never that the
+  *next* reading on that channel reseeds jump/leash/Stillness from
+  scratch instead of computing a slope or jump across the discarded gap.
+  Worth adding before relying on this harness for C3 as a whole.
 - `gracie_rulebook_resolve_fault_class()` and
   `gracie_rulebook_clear_fault_all()` — not exercised at all this
   round; not asked for as "checked first."
